@@ -10,9 +10,3 @@ sentence-transformers
 
 # só para gerar PDFs sintéticos de teste (opcional, não precisa no experimento real)
 reportlab
-
-
-pandas>=2.0
-matplotlib>=3.7
-scipy>=1.10
-pymannkendall>=1.4

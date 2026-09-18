@@ -50,10 +50,24 @@ PDF_DIR = "./data/pdfs"
 METRICS_CSV = "./data/metrics_timeseries.csv"
 QUERY_LATENCY_CSV = "./data/query_latency.csv"
 
+# --- Reservatório de documentos (churn realista em nível de artigo) ---
+# Em vez de o churn inserir texto sintético (que dilui o corpus real em
+# minutos — ver conversa: meia-vida de um chunk real era de ~15-18min no
+# desenho anterior), agora ele troca ARTIGOS reais: remove um artigo do corpus
+# ativo e insere um artigo do reservatório (embutido no ingest, mas mantido
+# fora do índice inicial) — o artigo removido volta pro reservatório e pode
+# ser reinserido depois. O corpus permanece 100% real e semântico o
+# experimento inteiro, alinhado com o "REMOVE D001, INSERT D001_v2" original.
+RESERVOIR_FRACTION = 0.2   # fração dos artigos (não-sentinela) mantida fora do índice inicial
+RESERVOIR_FILE = "./data/reservoir.pkl"
+
 # --- Workload (cliente de carga) ---
 QUERY_BATCH_SIZE = 5
-CHURN_INSERT_PER_CYCLE = 5
-CHURN_DELETE_PER_CYCLE = 5
+# ATENÇÃO — unidade mudou: agora é DOCUMENTOS (artigos) por ciclo, não chunks.
+# Cada artigo tem em média ~20-30 chunks (ex.: 7002 chunks / 246 artigos ≈ 28),
+# então mesmo 1 doc/ciclo já é um volume de churn substancial em nº de chunks.
+CHURN_INSERT_PER_CYCLE = 1
+CHURN_DELETE_PER_CYCLE = 1
 CYCLE_INTERVAL_SECONDS = 2.0
 
 # --- Coletor ---
