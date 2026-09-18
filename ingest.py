@@ -23,7 +23,8 @@ from embeddings import get_embedder
 
 
 def get_client() -> QdrantClient:
-    return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT)
+    return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT,
+                         timeout=config.QDRANT_CLIENT_TIMEOUT_SECONDS)
 
 
 def create_collection(client: QdrantClient, recreate: bool = False):
@@ -58,9 +59,28 @@ def initial_load(client: QdrantClient, embedder, pdf_dir: str, batch_size: int =
 
     all_ids = []
     n_sentinels = 0
+    n_skipped = 0
     for i in range(0, len(records), batch_size):
         batch = records[i:i + batch_size]
-        vectors = embedder.encode([r["text"] for r in batch])
+        try:
+            vectors = embedder.encode([r["text"] for r in batch])
+        except Exception as e:
+            # sanitize_text() já deveria prevenir isso, mas se algum chunk ainda
+            # assim quebrar o tokenizer, isola culpado(s) em vez de perder o
+            # lote inteiro (ou pior, o ingest inteiro faltando poucas centenas
+            # de chunks pro fim).
+            print(f"[ingest] AVISO: lote {i}-{i+len(batch)} falhou no embedding "
+                  f"({e}) — tentando um por um pra isolar o(s) chunk(s) problemático(s).")
+            batch, vectors = [], []
+            for r in records[i:i + batch_size]:
+                try:
+                    vectors.append(embedder.encode([r["text"]])[0])
+                    batch.append(r)
+                except Exception as e2:
+                    n_skipped += 1
+                    print(f"[ingest]   pulando chunk {r['source']}#{r['chunk_id']} "
+                          f"— ainda falha isolado: {e2}")
+
         points = []
         for r, v in zip(batch, vectors):
             pid = str(uuid.uuid4())
@@ -79,11 +99,15 @@ def initial_load(client: QdrantClient, embedder, pdf_dir: str, batch_size: int =
                     "sentinel": is_sentinel,
                 },
             ))
-        client.upsert(config.COLLECTION_NAME, points=points, wait=True)
+        if points:
+            client.upsert(config.COLLECTION_NAME, points=points, wait=True)
         print(f"[ingest] carregados {min(i + batch_size, len(records))}/{len(records)} chunks")
 
     print(f"[ingest] {n_sentinels}/{len(all_ids)} pontos marcados como sentinela "
           f"(nunca serão deletados pelo churn — usados no teste de auto-alcançabilidade).")
+    if n_skipped:
+        print(f"[ingest] AVISO: {n_skipped} chunk(s) pulado(s) por erro de encoding "
+              f"irrecuperável — corpus final tem {len(all_ids)} pontos, não {len(records)}.")
     return all_ids
 
 

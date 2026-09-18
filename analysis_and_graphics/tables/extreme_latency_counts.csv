@@ -1,0 +1,13 @@
+run,threshold_ms,count
+control 30min,500,0
+control 30min,1000,0
+control 6h,500,0
+control 6h,1000,0
+natural 30min,500,0
+natural 30min,1000,0
+natural 6h,500,5
+natural 6h,1000,4
+artificial 30min,500,10
+artificial 30min,1000,9
+artificial 6h,500,35
+artificial 6h,1000,33

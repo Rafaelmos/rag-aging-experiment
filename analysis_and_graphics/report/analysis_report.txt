@@ -1,0 +1,134 @@
+RAG-AGING-EXPERIMENT — RELATÓRIO AUTOMÁTICO
+======================================================================
+
+Este relatório é descritivo/estatístico. Não classifica automaticamente
+uma execução como software aging.
+
+RUNS ENCONTRADAS
+----------------------------------------------------------------------
+- control 30min
+- control 6h
+- natural 30min
+- natural 6h
+- artificial 30min
+- artificial 6h
+
+MANN-KENDALL + SEN
+----------------------------------------------------------------------
+
+delete_max_ms
+  artificial 6h: n=24, tau=-0.3188 p=0.0309291, Sen=-1.6194, improvement_direction
+  natural 6h: n=24, tau=-0.0797 p=0.602442, Sen=-0.418708, no_significant_trend
+
+delete_p50_ms
+  artificial 6h: n=24, tau=-0.2536 p=0.0869881, Sen=-0.0945, no_significant_trend
+  natural 6h: n=24, tau=-0.5435 p=0.000219147, Sen=-0.641727, improvement_direction
+
+delete_p95_ms
+  artificial 6h: n=24, tau=-0.0942 p=0.535185, Sen=-0.327381, no_significant_trend
+  natural 6h: n=24, tau=-0.5435 p=0.000219147, Sen=-1.16163, improvement_direction
+
+delete_p99_ms
+  artificial 6h: n=24, tau=-0.0797 p=0.602442, Sen=-0.248632, no_significant_trend
+  natural 6h: n=24, tau=-0.3696 p=0.0122367, Sen=-1.32752, improvement_direction
+
+elapsed_h
+  artificial 6h: n=7410, tau=0.9999 p=0, Sen=1, degradation_direction
+  control 6h: n=7578, tau=0.9999 p=0, Sen=1, degradation_direction
+  natural 6h: n=7442, tau=0.9999 p=0, Sen=1, degradation_direction
+
+indexed_points_gap
+  artificial 6h: n=3705, tau=0.7103 p=0, Sen=76.8534, degradation_direction
+  control 6h: n=3789, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=0.7225 p=0, Sen=108.65, degradation_direction
+
+indexed_vectors_count
+  artificial 6h: n=3705, tau=0.7103 p=0, Sen=76.8522, degradation_direction
+  control 6h: n=3789, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=0.7224 p=0, Sen=108.591, degradation_direction
+
+insert_max_ms
+  artificial 6h: n=24, tau=-0.2391 p=0.1069, Sen=-0.619524, no_significant_trend
+  natural 6h: n=24, tau=-0.0290 p=0.862156, Sen=-0.0708939, no_significant_trend
+
+insert_p50_ms
+  artificial 6h: n=24, tau=-0.4855 p=0.000970349, Sen=-0.30255, improvement_direction
+  natural 6h: n=24, tau=0.1884 p=0.205863, Sen=0.179876, no_significant_trend
+
+insert_p95_ms
+  artificial 6h: n=24, tau=-0.1232 p=0.413046, Sen=-0.0794123, no_significant_trend
+  natural 6h: n=24, tau=-0.1377 p=0.358743, Sen=-0.0694618, no_significant_trend
+
+insert_p99_ms
+  artificial 6h: n=24, tau=-0.0797 p=0.602442, Sen=-0.0204018, no_significant_trend
+  natural 6h: n=24, tau=-0.2101 p=0.157406, Sen=-0.112585, no_significant_trend
+
+points_count
+  artificial 6h: n=3705, tau=0.0017 p=0.543082, Sen=0, no_significant_trend
+  control 6h: n=3789, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=-0.0183 p=4.89561e-07, Sen=0, improvement_direction
+
+qdrant_rss_mb
+  artificial 6h: n=3705, tau=0.0706 p=1.1383e-10, Sen=0.412171, degradation_direction
+  control 6h: n=3789, tau=0.8402 p=0, Sen=0.488781, degradation_direction
+  natural 6h: n=3721, tau=0.2071 p=0, Sen=1.22201, degradation_direction
+
+query_max_ms
+  artificial 6h: n=24, tau=-0.0833 p=0.585159, Sen=-0.0372, no_significant_trend
+  control 6h: n=24, tau=-0.0797 p=0.602442, Sen=-0.100286, no_significant_trend
+  natural 6h: n=24, tau=-0.0072 p=0.980211, Sen=-0.0275238, no_significant_trend
+
+query_p50_ms
+  artificial 6h: n=24, tau=0.0471 p=0.765898, Sen=0.0016746, no_significant_trend
+  control 6h: n=24, tau=-0.6232 p=2.21979e-05, Sen=-0.164756, improvement_direction
+  natural 6h: n=24, tau=-0.2391 p=0.1069, Sen=-0.628667, no_significant_trend
+
+query_p95_ms
+  artificial 6h: n=24, tau=-0.0362 p=0.823349, Sen=-0.011015, no_significant_trend
+  control 6h: n=24, tau=-0.4565 p=0.00193161, Sen=-0.306321, improvement_direction
+  natural 6h: n=24, tau=0.0435 p=0.78497, Sen=0.0223543, no_significant_trend
+
+query_p99_ms
+  artificial 6h: n=24, tau=0.1087 p=0.471939, Sen=0.0175206, no_significant_trend
+  control 6h: n=24, tau=-0.0145 p=0.940682, Sen=-0.00372111, no_significant_trend
+  natural 6h: n=24, tau=0.2391 p=0.1069, Sen=0.0257891, no_significant_trend
+
+recall_at_k
+  artificial 6h: n=1235, tau=-0.0030 p=0.0212979, Sen=0, improvement_direction
+  control 6h: n=1263, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=1241, tau=-0.0083 p=0.000703951, Sen=0, improvement_direction
+
+segments_count
+  artificial 6h: n=3705, tau=-0.0064 p=0.0337534, Sen=0, improvement_direction
+  control 6h: n=3789, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=0.0091 p=0.00606554, Sen=0, improvement_direction
+
+sentinel_retrieval_failure_rate
+  artificial 6h: n=1235, tau=0.0054 p=0.05155, Sen=0, no_significant_trend
+  control 6h: n=1263, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=1241, tau=0.0268 p=0.000177934, Sen=0, improvement_direction
+
+sentinel_sample_size
+  artificial 6h: n=3705, tau=-0.0004 p=0.967917, Sen=0, no_significant_trend
+  control 6h: n=3789, tau=-0.0004 p=0.968274, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=0.0000 p=1, Sen=0, no_significant_trend
+
+storage_disk_mb
+  artificial 6h: n=3705, tau=0.1843 p=0, Sen=20.3998, degradation_direction
+  control 6h: n=3789, tau=0.0000 p=1, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=0.2948 p=0, Sen=31.5432, degradation_direction
+
+system_cpu_pct
+  artificial 6h: n=3705, tau=-0.0086 p=0.428765, Sen=0, no_significant_trend
+  control 6h: n=3789, tau=-0.0156 p=0.150179, Sen=0, no_significant_trend
+  natural 6h: n=3721, tau=-0.0785 p=6.23279e-13, Sen=-0.0802819, improvement_direction
+
+system_mem_used_pct
+  artificial 6h: n=3705, tau=0.2876 p=0, Sen=0.0463166, degradation_direction
+  control 6h: n=3789, tau=0.4561 p=0, Sen=0.0280619, degradation_direction
+  natural 6h: n=3721, tau=-0.1712 p=0, Sen=0, improvement_direction
+
+
+INTERPRETAÇÃO RECOMENDADA
+----------------------------------------------------------------------
+Use o Control como baseline. Um aumento de uma métrica no cenário de churn não deve ser interpretado isoladamente como aging. Procure tendência persistente, diferença em relação ao Control e convergência entre indicadores internos e externos. Para latência, os testes são realizados em janelas temporais de 15 minutos para reduzir o problema de tratar operações individuais como observações independentes.

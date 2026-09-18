@@ -1,10 +1,32 @@
 """
 Extração de texto de PDFs e divisão em chunks (passagens) para indexação.
 """
+import logging
+import re
 from pathlib import Path
 from pypdf import PdfReader
 
 from config import CHUNK_SIZE_WORDS, CHUNK_OVERLAP_WORDS
+
+# PDFs acadêmicos em LaTeX (fontes Computer Modern) frequentemente não têm
+# mapeamento Unicode completo embutido. O pypdf avisa sobre isso via logging
+# a cada fonte problemática — com centenas de fontes customizadas por PDF,
+# isso vira ruído puro no console. Silenciado aqui; o problema de fundo (texto
+# malformado) é tratado por sanitize_text() abaixo, não por esse aviso.
+logging.getLogger("pypdf").setLevel(logging.ERROR)
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sanitize_text(text: str) -> str:
+    """Remove caracteres que o pypdf pode extrair de forma malformada de fontes
+    sem mapeamento Unicode completo (comum em PDFs LaTeX/Computer Modern) —
+    surrogates soltos, bytes de controle. Sem isso, o tokenizer do
+    sentence-transformers (Rust, exige UTF-8 válido) quebra com um erro genérico
+    tipo "TextEncodeInput must be Union[...]" bem no meio de um ingest longo."""
+    text = text.encode("utf-8", errors="ignore").decode("utf-8")
+    text = _CONTROL_CHARS_RE.sub(" ", text)
+    return text
 
 
 def extract_text_from_pdf(pdf_path: str) -> str:
@@ -13,7 +35,7 @@ def extract_text_from_pdf(pdf_path: str) -> str:
     for page in reader.pages:
         t = page.extract_text() or ""
         parts.append(t)
-    return "\n".join(parts)
+    return sanitize_text("\n".join(parts))
 
 
 def chunk_text(text: str, chunk_size: int = CHUNK_SIZE_WORDS, overlap: int = CHUNK_OVERLAP_WORDS):

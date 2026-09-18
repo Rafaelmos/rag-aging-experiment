@@ -56,10 +56,12 @@ from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
 
 import config
 from embeddings import get_embedder
+from resilience import retry_call, CallFailed
 
 
 def get_client() -> QdrantClient:
-    return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT)
+    return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT,
+                         timeout=config.QDRANT_CLIENT_TIMEOUT_SECONDS)
 
 
 def random_text(n_words: int = 50) -> str:
@@ -81,27 +83,35 @@ def _init_latency_csv(path: str):
     write_header = not os.path.exists(path)
     f = open(path, "a", newline="")
     writer = csv.DictWriter(f, fieldnames=[
-        "timestamp", "mode", "cycle", "operation", "query_id", "n_items", "latency_ms",
+        "timestamp", "mode", "cycle", "operation", "query_id", "n_items", "latency_ms", "success",
     ])
     if write_header:
         writer.writeheader()
     return f, writer
 
 
-def _log_latency(writer, mode, cycle_idx, operation, latency_ms, query_id=None, n_items=1):
+def _log_latency(writer, mode, cycle_idx, operation, latency_ms, query_id=None, n_items=1, success=True):
     writer.writerow({
         "timestamp": time.time(), "mode": mode, "cycle": cycle_idx,
         "operation": operation, "query_id": query_id, "n_items": n_items,
-        "latency_ms": round(latency_ms, 3),
+        "latency_ms": round(latency_ms, 3) if latency_ms is not None else None,
+        "success": success,
     })
 
 
 def run_queries(client, fixed_queries, latency_writer, mode: str, cycle_idx: int, k=5):
     for q in fixed_queries:
         t0 = time.perf_counter()
-        client.query_points(config.COLLECTION_NAME, query=q["vector"], limit=k)
-        latency_ms = (time.perf_counter() - t0) * 1000
-        _log_latency(latency_writer, mode, cycle_idx, "query", latency_ms, query_id=q["query_id"])
+        try:
+            retry_call(client.query_points, config.COLLECTION_NAME, query=q["vector"], limit=k,
+                       label=f"query[{q['query_id']}]")
+            latency_ms = (time.perf_counter() - t0) * 1000
+            _log_latency(latency_writer, mode, cycle_idx, "query", latency_ms, query_id=q["query_id"])
+        except CallFailed:
+            # falhou mesmo após os retries — registra o erro e segue pro
+            # próximo, não derruba a execução inteira por causa de 1 consulta.
+            _log_latency(latency_writer, mode, cycle_idx, "query", None,
+                         query_id=q["query_id"], success=False)
 
 
 def get_deletable_ids(client, limit=10000):
@@ -111,9 +121,10 @@ def get_deletable_ids(client, limit=10000):
     next_offset = None
     not_sentinel = Filter(must_not=[FieldCondition(key="sentinel", match=MatchValue(value=True))])
     while True:
-        points, next_offset = client.scroll(
-            config.COLLECTION_NAME, limit=1000, offset=next_offset,
+        points, next_offset = retry_call(
+            client.scroll, config.COLLECTION_NAME, limit=1000, offset=next_offset,
             scroll_filter=not_sentinel, with_payload=False, with_vectors=False,
+            label="get_deletable_ids.scroll",
         )
         ids.extend([p.id for p in points])
         if next_offset is None or len(ids) >= limit:
@@ -139,17 +150,26 @@ def churn_cycle(client, embedder, mode: str, cycle_idx: int, latency_writer):
     # --- delete (ou update = delete+insert do "mesmo" doc) ---
     # nunca deleta sentinelas — elas ficam intactas do início ao fim, servindo
     # de referência pro teste de auto-alcançabilidade no collector.py.
-    t0 = time.perf_counter()
-    existing_ids = get_deletable_ids(client, limit=5000)
-    _log_latency(latency_writer, mode, cycle_idx, "scroll_candidates",
-                 (time.perf_counter() - t0) * 1000, n_items=len(existing_ids))
+    try:
+        t0 = time.perf_counter()
+        existing_ids = get_deletable_ids(client, limit=5000)
+        _log_latency(latency_writer, mode, cycle_idx, "scroll_candidates",
+                     (time.perf_counter() - t0) * 1000, n_items=len(existing_ids))
+    except CallFailed:
+        _log_latency(latency_writer, mode, cycle_idx, "scroll_candidates", None, n_items=0, success=False)
+        existing_ids = []
 
     to_delete = random.sample(existing_ids, min(n_delete, len(existing_ids))) if existing_ids else []
+    n_deleted = 0
     if to_delete:
-        t0 = time.perf_counter()
-        client.delete(config.COLLECTION_NAME, points_selector=to_delete)
-        _log_latency(latency_writer, mode, cycle_idx, "delete",
-                     (time.perf_counter() - t0) * 1000, n_items=len(to_delete))
+        try:
+            t0 = time.perf_counter()
+            retry_call(client.delete, config.COLLECTION_NAME, points_selector=to_delete, label="delete")
+            _log_latency(latency_writer, mode, cycle_idx, "delete",
+                         (time.perf_counter() - t0) * 1000, n_items=len(to_delete))
+            n_deleted = len(to_delete)
+        except CallFailed:
+            _log_latency(latency_writer, mode, cycle_idx, "delete", None, n_items=len(to_delete), success=False)
 
     # --- insert (documentos "novos", entrando no corpus) ---
     texts = [random_text() for _ in range(n_insert)]
@@ -164,12 +184,17 @@ def churn_cycle(client, embedder, mode: str, cycle_idx: int, latency_writer):
         )
         for i, (t, v) in enumerate(zip(texts, vectors))
     ]
-    t0 = time.perf_counter()
-    client.upsert(config.COLLECTION_NAME, points=points, wait=True)
-    _log_latency(latency_writer, mode, cycle_idx, "insert",
-                 (time.perf_counter() - t0) * 1000, n_items=len(points))
+    n_inserted = 0
+    try:
+        t0 = time.perf_counter()
+        retry_call(client.upsert, config.COLLECTION_NAME, points=points, wait=True, label="insert")
+        _log_latency(latency_writer, mode, cycle_idx, "insert",
+                     (time.perf_counter() - t0) * 1000, n_items=len(points))
+        n_inserted = len(points)
+    except CallFailed:
+        _log_latency(latency_writer, mode, cycle_idx, "insert", None, n_items=len(points), success=False)
 
-    return {"deleted": len(to_delete), "inserted": len(points)}
+    return {"deleted": n_deleted, "inserted": n_inserted}
 
 
 def run(mode: str, duration_seconds: float, use_mock: bool, latency_csv: str):

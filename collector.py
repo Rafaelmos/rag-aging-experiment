@@ -50,17 +50,30 @@ from qdrant_client.models import SearchParams, Filter, FieldCondition, MatchValu
 import config
 from embeddings import get_embedder
 from workload import random_text
+from resilience import retry_call, CallFailed
 
 
 def get_client() -> QdrantClient:
-    return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT)
+    return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT,
+                         timeout=config.QDRANT_CLIENT_TIMEOUT_SECONDS)
 
 
 def dir_size_bytes(path: str) -> int:
+    """Soma o tamanho dos arquivos na pasta. Escaneia uma pasta que o Qdrant
+    está escrevendo ativamente (otimizador cria/apaga arquivos temporários de
+    segmento o tempo todo) — um arquivo pode sumir entre o rglob() e o stat(),
+    então ignoramos silenciosamente esse caso específico de corrida."""
     p = Path(path)
     if not p.exists():
         return 0
-    return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+    total = 0
+    for f in p.rglob("*"):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except (FileNotFoundError, OSError):
+            continue
+    return total
 
 
 def find_qdrant_process():
@@ -75,14 +88,13 @@ def measure_recall(client, embedder, k=config.RECALL_K, n_queries=5):
     recalls = []
     for _ in range(n_queries):
         vec = embedder.encode([random_text()])[0]
-        exact = client.query_points(
-            config.COLLECTION_NAME, query=vec, limit=k,
-            search_params=SearchParams(exact=True),
-        ).points
-        approx = client.query_points(
-            config.COLLECTION_NAME, query=vec, limit=k,
-            search_params=SearchParams(exact=False),
-        ).points
+        try:
+            exact = retry_call(client.query_points, config.COLLECTION_NAME, query=vec, limit=k,
+                                search_params=SearchParams(exact=True), label="recall.exact").points
+            approx = retry_call(client.query_points, config.COLLECTION_NAME, query=vec, limit=k,
+                                 search_params=SearchParams(exact=False), label="recall.approx").points
+        except CallFailed:
+            continue
         exact_ids = {p.id for p in exact}
         approx_ids = {p.id for p in approx}
         if exact_ids:
@@ -97,9 +109,10 @@ def load_sentinels(client):
     sentinels = []
     next_offset = None
     while True:
-        points, next_offset = client.scroll(
-            config.COLLECTION_NAME, limit=1000, offset=next_offset,
+        points, next_offset = retry_call(
+            client.scroll, config.COLLECTION_NAME, limit=1000, offset=next_offset,
             scroll_filter=is_sentinel, with_payload=False, with_vectors=True,
+            label="load_sentinels.scroll",
         )
         sentinels.extend([(p.id, p.vector) for p in points])
         if next_offset is None:
@@ -116,18 +129,31 @@ def measure_sentinel_retrieval_failure(client, sentinels, sample_size=config.SEN
         return None, 0
     sample = random.sample(sentinels, min(sample_size, len(sentinels)))
     failures = 0
+    checked = 0
     for pid, vec in sample:
-        result = client.query_points(
-            config.COLLECTION_NAME, query=vec, limit=1,
-            search_params=SearchParams(exact=False),
-        ).points
+        try:
+            result = retry_call(client.query_points, config.COLLECTION_NAME, query=vec, limit=1,
+                                 search_params=SearchParams(exact=False), label="sentinel_check").points
+        except CallFailed:
+            continue
+        checked += 1
         if not result or result[0].id != pid:
             failures += 1
-    return failures / len(sample), len(sample)
+    return (failures / checked if checked else None), checked
 
 
 def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do_sentinel_check: bool, poll_idx: int):
-    info = client.get_collection(config.COLLECTION_NAME)
+    try:
+        info = retry_call(client.get_collection, config.COLLECTION_NAME, label="get_collection")
+    except CallFailed:
+        # não conseguimos nem a info básica da coleção após retries — registra
+        # uma linha "vazia" com timestamp, em vez de matar o processo inteiro.
+        return {"timestamp": time.time(), "poll_idx": poll_idx, "points_count": None,
+                "indexed_vectors_count": None, "segments_count": None, "status": "error",
+                "optimizer_status": "error", "qdrant_rss_mb": None, "storage_disk_mb": None,
+                "system_cpu_pct": None, "system_mem_used_pct": None, "recall_at_k": None,
+                "sentinel_retrieval_failure_rate": None, "sentinel_sample_size": 0}
+
     qproc = find_qdrant_process()
     failure_rate, sample_n = (
         measure_sentinel_retrieval_failure(client, sentinels) if do_sentinel_check else (None, 0)

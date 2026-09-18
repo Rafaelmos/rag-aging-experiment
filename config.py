@@ -13,6 +13,11 @@ Ajuste os valores aqui em vez de espalhar constantes pelo código.
 # fixo por chamada, não com processamento real do Qdrant.
 QDRANT_HOST = "127.0.0.1"
 QDRANT_PORT = 6333
+# timeout do cliente em segundos. Default do qdrant-client é baixo demais pra
+# operações que competem com o otimizador rodando em background sob churn
+# pesado — um timeout aqui não deve derrubar uma execução de horas (ver
+# resilience.py, que faz retry antes de desistir de verdade).
+QDRANT_CLIENT_TIMEOUT_SECONDS = 30
 COLLECTION_NAME = "rag_aging_experiment"
 
 # Dimensão do embedding. all-MiniLM-L6-v2 = 384. Se trocar de modelo, ajuste aqui.
