@@ -4,7 +4,14 @@ Ajuste os valores aqui em vez de espalhar constantes pelo código.
 """
 
 # --- Qdrant ---
-QDRANT_HOST = "localhost"
+# ATENÇÃO: use o IP literal, não "localhost". Em ambientes Windows, resolver o
+# nome "localhost" pode disparar uma tentativa de IPv6 antes de cair para IPv4,
+# adicionando um atraso fixo (observado: ~2 segundos) em TODA chamada de API —
+# suficiente para mascarar completamente qualquer sinal real de latência/aging.
+# Confirmado empiricamente: scroll_candidates (que faz N chamadas paginadas)
+# mostrou latência ~N vezes a latência de uma query — consistente com overhead
+# fixo por chamada, não com processamento real do Qdrant.
+QDRANT_HOST = "127.0.0.1"
 QDRANT_PORT = 6333
 COLLECTION_NAME = "rag_aging_experiment"
 
