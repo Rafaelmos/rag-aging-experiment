@@ -1,0 +1,11 @@
+# núcleo do pipeline
+qdrant-client>=1.9
+numpy
+psutil
+pypdf
+
+# embedding real (baixa o modelo do Hugging Face na 1ª execução, ~80MB)
+sentence-transformers
+
+# só para gerar PDFs sintéticos de teste (opcional, não precisa no experimento real)
+reportlab

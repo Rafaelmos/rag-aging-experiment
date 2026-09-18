@@ -1,0 +1,63 @@
+"""
+Configuração central do experimento de software aging em RAG.
+Ajuste os valores aqui em vez de espalhar constantes pelo código.
+"""
+
+# --- Qdrant ---
+QDRANT_HOST = "localhost"
+QDRANT_PORT = 6333
+COLLECTION_NAME = "rag_aging_experiment"
+
+# Dimensão do embedding. all-MiniLM-L6-v2 = 384. Se trocar de modelo, ajuste aqui.
+EMBEDDING_DIM = 384
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+# --- Chunking dos PDFs ---
+CHUNK_SIZE_WORDS = 350      # tamanho alvo de cada chunk, em palavras
+CHUNK_OVERLAP_WORDS = 50    # sobreposição entre chunks consecutivos
+
+# --- Thresholds do HNSW/otimizador (override) ---
+# Por padrão o Qdrant só indexa via HNSW quando o volume de vetores passa de um
+# limiar medido em KB (na prática, dezenas de milhares de vetores de 384 dim).
+# Setando baixo aqui, forçamos indexação HNSW real desde o início, independente
+# da escala do corpus — essencial para observar tombstones/segmentos mesmo com
+# poucas centenas de documentos.
+# ATENÇÃO: indexing_threshold=0 NÃO significa "sempre indexa" — na prática o
+# Qdrant trata 0 como sentinela de "desligado" e o índice nunca é construído.
+# O valor mínimo que realmente força indexação imediata é 1. Testado empiricamente.
+FORCE_HNSW_INDEXING_THRESHOLD = 1    # optimizers_config.indexing_threshold
+FORCE_HNSW_FULL_SCAN_THRESHOLD = 10  # hnsw_config.full_scan_threshold (mínimo aceito pela API é 10)
+
+# Política de "limpeza" (equivalente a rejuvenescimento). Deixe None para usar o
+# default do Qdrant; ajuste para estudar o efeito de rejuvenescimento periódico.
+OPTIMIZER_DELETED_THRESHOLD = 0.2          # fração de pontos deletados que dispara merge/vacuum
+OPTIMIZER_VACUUM_MIN_VECTOR_NUMBER = 1000  # nº mínimo de vetores deletados para acionar vacuum
+
+# --- Caminhos ---
+PDF_DIR = "./data/pdfs"
+METRICS_CSV = "./data/metrics_timeseries.csv"
+QUERY_LATENCY_CSV = "./data/query_latency.csv"
+
+# --- Workload (cliente de carga) ---
+QUERY_BATCH_SIZE = 5
+CHURN_INSERT_PER_CYCLE = 5
+CHURN_DELETE_PER_CYCLE = 5
+CYCLE_INTERVAL_SECONDS = 2.0
+
+# --- Coletor ---
+COLLECTOR_POLL_INTERVAL_SECONDS = 5.0
+RECALL_CHECK_EVERY_N_POLLS = 3   # a cada N polls, mede recall@k (exato vs. aproximado)
+RECALL_K = 10
+
+# --- Teste de auto-alcançabilidade (proxy de "pontos inalcançáveis") ---
+# Baseado no artigo "Enhancing HNSW Index for Real-Time Updates" (Xiao et al.,
+# arXiv:2407.07871): pontos existentes podem ficar estruturalmente inalcançáveis
+# no grafo HNSW como dano colateral de deleções/inserções em pontos VIZINHOS, não
+# necessariamente nos próprios pontos alterados. Pra isolar esse efeito, marcamos
+# uma fração do corpus inicial como "sentinela" — nunca são escolhidos para
+# deleção pelo workload.py — e testamos periodicamente se cada sentinela ainda
+# consegue se auto-encontrar (buscar pelo próprio vetor deveria retornar o
+# próprio ponto no top-1, já que a distância a si mesmo é zero).
+SENTINEL_FRACTION = 0.1              # fração do corpus inicial marcada como sentinela
+UNREACHABLE_CHECK_EVERY_N_POLLS = 3  # cadência do teste (mesmo espírito do recall)
+UNREACHABLE_CHECK_SAMPLE_SIZE = 30   # nº de sentinelas testadas por rodada
