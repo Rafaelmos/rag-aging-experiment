@@ -3,6 +3,8 @@ Coletor: faz polling periódico da telemetria e grava série temporal em CSV.
 
 Quatro frentes, coletadas juntas a cada rodada:
   - sistema:  RSS de memória, CPU%, disco usado pela pasta de storage do Qdrant
+              (a varredura de disco roda com frequência PRÓPRIA, mais espaçada
+              que o poll principal — ver STORAGE_CHECK_EVERY_N_POLLS abaixo)
   - índice:   points_count, indexed_vectors_count, segments_count, optimizer_status
               (indexed_vectors_count é diagnóstico do processo de indexação, não
               evidência direta de aging por si só — cruzar com segments/storage/
@@ -32,6 +34,19 @@ sugeriria um alinhamento que não existe. A chave de junção correta entre os d
 CSVs é `timestamp` (ambos gravam time.time()), combinada por proximidade — em
 pandas: `pd.merge_asof(metrics_df.sort_values('timestamp'),
 query_latency_df.sort_values('timestamp'), on='timestamp', direction='nearest')`.
+
+NOTA SOBRE O CONFUNDIDOR DE WINDOWS ENCONTRADO EM EXECUÇÃO REAL: numa rodada de
+6h, dir_size_bytes() (que varre a pasta de storage a cada poll) colidiu com o
+próprio otimizador do Qdrant tentando renomear um arquivo de segmento durante
+merge — no Windows, ao contrário do Linux, não é permitido renomear um arquivo
+que outro processo tem aberto no momento, e isso gerou ~468 erros reais do
+Qdrant ("Failed to remove segment... Acesso negado") concentrados no fim da
+execução, inflando artificialmente o crescimento de storage_disk_mb observado
+naquele trecho. Por isso a varredura de disco agora roda numa cadência própria
+e mais espaçada (STORAGE_CHECK_EVERY_N_POLLS, não a cada poll), reduzindo a
+janela de colisão — o valor é mantido (carry-forward) nos polls entre uma
+varredura e outra, então a coluna storage_disk_mb continua preenchida em toda
+linha, só atualiza com menos frequência.
 
 Uso:
     python collector.py --mock --qdrant-storage-dir ./qdrant-bin/storage
@@ -142,7 +157,8 @@ def measure_sentinel_retrieval_failure(client, sentinels, sample_size=config.SEN
     return (failures / checked if checked else None), checked
 
 
-def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do_sentinel_check: bool, poll_idx: int):
+def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do_sentinel_check: bool,
+              do_storage_check: bool, last_storage_mb, poll_idx: int):
     try:
         info = retry_call(client.get_collection, config.COLLECTION_NAME, label="get_collection")
     except CallFailed:
@@ -152,12 +168,13 @@ def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do
                 "indexed_vectors_count": None, "segments_count": None, "status": "error",
                 "optimizer_status": "error", "qdrant_rss_mb": None, "storage_disk_mb": None,
                 "system_cpu_pct": None, "system_mem_used_pct": None, "recall_at_k": None,
-                "sentinel_retrieval_failure_rate": None, "sentinel_sample_size": 0}
+                "sentinel_retrieval_failure_rate": None, "sentinel_sample_size": 0}, last_storage_mb
 
     qproc = find_qdrant_process()
     failure_rate, sample_n = (
         measure_sentinel_retrieval_failure(client, sentinels) if do_sentinel_check else (None, 0)
     )
+    storage_mb = (dir_size_bytes(storage_dir) / 1e6) if do_storage_check else last_storage_mb
     row = {
         "timestamp": time.time(),
         "poll_idx": poll_idx,
@@ -167,14 +184,14 @@ def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do
         "status": str(info.status),
         "optimizer_status": str(info.optimizer_status),
         "qdrant_rss_mb": (qproc.info["memory_info"].rss / 1e6) if qproc else None,
-        "storage_disk_mb": dir_size_bytes(storage_dir) / 1e6,
+        "storage_disk_mb": storage_mb,
         "system_cpu_pct": psutil.cpu_percent(interval=0.5),
         "system_mem_used_pct": psutil.virtual_memory().percent,
         "recall_at_k": measure_recall(client, embedder) if do_recall else None,
         "sentinel_retrieval_failure_rate": failure_rate,
         "sentinel_sample_size": sample_n,
     }
-    return row
+    return row, storage_mb
 
 
 def run(duration_seconds: float, use_mock: bool, storage_dir: str, out_csv: str):
@@ -203,10 +220,13 @@ def run(duration_seconds: float, use_mock: bool, storage_dir: str, out_csv: str)
 
         start = time.time()
         poll_idx = 0
+        last_storage_mb = None
         while time.time() - start < duration_seconds:
             do_recall = (poll_idx % config.RECALL_CHECK_EVERY_N_POLLS == 0)
             do_sentinel_check = (poll_idx % config.SENTINEL_CHECK_EVERY_N_POLLS == 0)
-            row = poll_once(client, embedder, storage_dir, do_recall, sentinels, do_sentinel_check, poll_idx)
+            do_storage_check = (poll_idx % config.STORAGE_CHECK_EVERY_N_POLLS == 0)
+            row, last_storage_mb = poll_once(client, embedder, storage_dir, do_recall, sentinels,
+                                              do_sentinel_check, do_storage_check, last_storage_mb, poll_idx)
             writer.writerow(row)
             f.flush()
             print(f"[collector] {row}")

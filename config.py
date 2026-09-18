@@ -90,3 +90,8 @@ RECALL_K = 10
 SENTINEL_FRACTION = 0.1              # fração do corpus inicial marcada como sentinela
 SENTINEL_CHECK_EVERY_N_POLLS = 3     # cadência do teste (mesmo espírito do recall)
 SENTINEL_CHECK_SAMPLE_SIZE = 30      # nº de sentinelas testadas por rodada
+
+# Varredura de disco (storage_disk_mb) roda menos vezes que o poll principal —
+# ver nota em collector.py sobre a colisão com o otimizador no Windows.
+# 12 polls * COLLECTOR_POLL_INTERVAL_SECONDS(5s) = a cada ~60s por padrão.
+STORAGE_CHECK_EVERY_N_POLLS = 12

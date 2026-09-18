@@ -54,6 +54,8 @@ python make_synthetic_pdfs.py
 
 ```powershell
 python ingest.py
+python ingest.py --recreate    
+
 ```
 
 Isso cria a coleção `rag_aging_experiment` com os thresholds de indexação
