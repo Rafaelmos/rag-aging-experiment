@@ -49,7 +49,7 @@ COLLECTOR_POLL_INTERVAL_SECONDS = 5.0
 RECALL_CHECK_EVERY_N_POLLS = 3   # a cada N polls, mede recall@k (exato vs. aproximado)
 RECALL_K = 10
 
-# --- Teste de auto-alcançabilidade (proxy de "pontos inalcançáveis") ---
+# --- Teste de auto-alcançabilidade (proxy comportamental de "pontos inalcançáveis") ---
 # Baseado no artigo "Enhancing HNSW Index for Real-Time Updates" (Xiao et al.,
 # arXiv:2407.07871): pontos existentes podem ficar estruturalmente inalcançáveis
 # no grafo HNSW como dano colateral de deleções/inserções em pontos VIZINHOS, não
@@ -58,6 +58,9 @@ RECALL_K = 10
 # deleção pelo workload.py — e testamos periodicamente se cada sentinela ainda
 # consegue se auto-encontrar (buscar pelo próprio vetor deveria retornar o
 # próprio ponto no top-1, já que a distância a si mesmo é zero).
+# ATENÇÃO: isso é um PROXY comportamental, não a métrica estrutural do Xiao et
+# al. (que acessa o grafo HNSW diretamente para achar nós com in-degree=0). Não
+# temos acesso ao grafo interno do Qdrant — ver nota em collector.py.
 SENTINEL_FRACTION = 0.1              # fração do corpus inicial marcada como sentinela
-UNREACHABLE_CHECK_EVERY_N_POLLS = 3  # cadência do teste (mesmo espírito do recall)
-UNREACHABLE_CHECK_SAMPLE_SIZE = 30   # nº de sentinelas testadas por rodada
+SENTINEL_CHECK_EVERY_N_POLLS = 3     # cadência do teste (mesmo espírito do recall)
+SENTINEL_CHECK_SAMPLE_SIZE = 30      # nº de sentinelas testadas por rodada

@@ -94,11 +94,13 @@ onde ele guarda os dados — usada aqui só para medir uso de disco).
 
 Os scripts geram `data/metrics_timeseries.csv` (estado do índice, sistema,
 recall, auto-alcançabilidade) e `data/query_latency.csv` (latência por
-consulta, com `query_id` fixo repetido em todo ciclo). Compare as séries do
-modo `control` contra `artificial`/`natural` na mesma janela de tempo para ver
-se há degradação progressiva.
+operação — `query`, `scroll_candidates`, `delete`, `insert` — com `query_id`
+fixo repetido em todo ciclo para as consultas, e `n_items` para o tamanho do
+lote nas operações de escrita). Compare as séries do modo `control` contra
+`artificial`/`natural` na mesma janela de tempo para ver se há degradação
+progressiva — tanto na latência de consulta quanto na de update.
 
-### Sobre o teste de auto-alcançabilidade (`unreachable_fraction`)
+### Sobre o teste de auto-alcançabilidade (`sentinel_retrieval_failure_rate`)
 
 Baseado no artigo *"Enhancing HNSW Index for Real-Time Updates"* (Xiao et al.,
 arXiv:2407.07871), que documenta o **"unreachable points phenomenon"**: pontos
@@ -111,10 +113,50 @@ Pra isolar esse efeito, `ingest.py` marca uma fração dos documentos iniciais
 escolhidos pro churn em `workload.py`. O `collector.py` testa periodicamente
 uma amostra de sentinelas buscando cada uma pelo **próprio vetor**: como a
 distância de um ponto a si mesmo é zero, ele deveria aparecer trivialmente no
-top-1. Se isso falhar depois de muitos ciclos de churn nos pontos vizinhos,
-é evidência direta de que o mesmo fenômeno do artigo acontece na implementação
-do Qdrant — uma métrica diretamente comparável à Figura 3(a) do paper, mesmo
-sendo bancos diferentes.
+top-1.
+
+**Atenção metodológica**: essa é uma métrica **proxy comportamental**, não a
+métrica estrutural do Xiao et al. No paper deles, "unreachable" é definido
+diretamente no grafo (nó com in-degree zero em todas as camadas, verificado
+por acesso interno ao HNSW). Aqui não temos esse acesso — o Qdrant não expõe
+a estrutura do grafo. O que medimos é comportamental: a busca aproximada deixa
+de retornar o próprio ponto. É relacionado, mas não idêntico — trate como um
+proxy explícito na análise/artigo, não como "a mesma métrica do Xiao et al.".
+
+### Sobre o custo do mecanismo de update: primário vs. auxiliar
+
+`delete` e `insert` (em `query_latency.csv`) são as métricas **primárias** de
+custo de update — correspondem ao "update time" do Xiao et al. `scroll_candidates`
+é **auxiliar**: é o custo de este workload escolher quais IDs deletar, uma
+decisão de implementação nossa, não uma operação de manutenção do HNSW. Não
+some as três achando que é "tempo de update do HNSW".
+
+Se quiser um custo agregado por ciclo (`scroll_candidates + delete + insert`)
+ou contadores cumulativos de operações, isso é uma soma/cumsum trivial em cima
+do CSV já salvo (`df.groupby("cycle")["latency_ms"].sum()` no pandas) — não
+adicionamos isso como coluna nova de propósito, pra não inflar o CSV com
+derivações que são triviais na análise.
+
+### Sobre alinhar `metrics_timeseries.csv` com `query_latency.csv`
+
+Os dois processos rodam em **relógios independentes**: `collector.py` faz
+polling a cada `COLLECTOR_POLL_INTERVAL_SECONDS` (default 5s), `workload.py`
+roda ciclos a cada `CYCLE_INTERVAL_SECONDS` (default 2s). Por isso
+`metrics_timeseries.csv` tem uma coluna `poll_idx` (numeração própria do
+collector), **não** uma coluna `cycle` — não haveria correspondência real com
+o `cycle` do `workload.py`, e criar essa coluna sugeriria um alinhamento que
+não existe de fato.
+
+A chave de junção correta entre os dois CSVs é `timestamp` (ambos gravam
+`time.time()`), por proximidade — em pandas:
+```python
+import pandas as pd
+metrics = pd.read_csv("data/metrics_timeseries.csv").sort_values("timestamp")
+latency = pd.read_csv("data/query_latency.csv").sort_values("timestamp")
+aligned = pd.merge_asof(metrics, latency, on="timestamp", direction="nearest")
+```
+
+
 
 ## 6. Ajustar a escala e os "diais" do experimento
 
@@ -128,8 +170,8 @@ Tudo centralizado em `config.py`:
 - `RECALL_CHECK_EVERY_N_POLLS` / `RECALL_K` — frequência e profundidade da
   checagem de recall (ela roda buscas extras, então não convém fazer a cada poll
   se a coleção for grande).
-- `SENTINEL_FRACTION` / `UNREACHABLE_CHECK_EVERY_N_POLLS` /
-  `UNREACHABLE_CHECK_SAMPLE_SIZE` — tamanho da população de sentinelas e
+- `SENTINEL_FRACTION` / `SENTINEL_CHECK_EVERY_N_POLLS` /
+  `SENTINEL_CHECK_SAMPLE_SIZE` — tamanho da população de sentinelas e
   frequência/amostra do teste de auto-alcançabilidade.
 
 ## Observação sobre a validação feita aqui

@@ -4,17 +4,34 @@ Coletor: faz polling periódico da telemetria e grava série temporal em CSV.
 Quatro frentes, coletadas juntas a cada rodada:
   - sistema:  RSS de memória, CPU%, disco usado pela pasta de storage do Qdrant
   - índice:   points_count, indexed_vectors_count, segments_count, optimizer_status
+              (indexed_vectors_count é diagnóstico do processo de indexação, não
+              evidência direta de aging por si só — cruzar com segments/storage/
+              latência antes de interpretar como sinal de degradação)
   - qualidade: recall@k comparando busca exata (exact=True) vs. aproximada (HNSW)
                usando o próprio parâmetro "exact" do Qdrant como ground truth —
-               não precisa reimplementar k-NN força-bruta à parte.
-  - auto-alcançabilidade: proxy do "unreachable points phenomenon" descrito em
-               Xiao et al. (arXiv:2407.07871) — pontos podem ficar estrutural-
-               mente presos no grafo HNSW como dano colateral de updates em
-               pontos vizinhos. Testamos uma amostra de sentinelas (pontos
-               nunca tocados pelo churn, ver config.SENTINEL_FRACTION e
-               workload.get_deletable_ids) buscando cada uma pelo próprio
-               vetor — se o ponto não retorna a si mesmo no top-1 (distância
-               zero, deveria ser trivial), contamos como inalcançável.
+               não precisa reimplementar k-NN força-bruta à parte. É o efeito na
+               RECUPERAÇÃO, não o mesmo fenômeno que sentinel_retrieval_failure_rate
+               (estado interno) — não tratar como equivalentes.
+  - sentinel_retrieval_failure_rate: PROXY comportamental do "unreachable points
+               phenomenon" de Xiao et al. (arXiv:2407.07871). IMPORTANTE: no Xiao,
+               unreachable é definido estruturalmente (nó com in-degree=0 em todas
+               as camadas do grafo, verificado por acesso direto ao grafo HNSW).
+               Aqui não temos acesso ao grafo interno do Qdrant — medimos algo
+               relacionado mas não idêntico: se uma sentinela (ponto nunca tocado
+               pelo churn, ver config.SENTINEL_FRACTION) deixa de se auto-encontrar
+               no top-1 de uma busca aproximada pelo próprio vetor. É um proxy
+               comportamental, não a métrica estrutural original — mantenha essa
+               distinção explícita na análise/artigo.
+
+NOTA SOBRE ALINHAMENTO COM query_latency.csv: este coletor roda como processo
+independente do workload.py, com intervalo próprio (COLLECTOR_POLL_INTERVAL_SECONDS,
+tipicamente 5s) diferente do intervalo de ciclo do workload (CYCLE_INTERVAL_SECONDS,
+tipicamente 2s). Por isso NÃO gravamos aqui um número de "cycle" — não haveria
+correspondência real com o cycle do workload.py, e uma coluna com esse nome
+sugeriria um alinhamento que não existe. A chave de junção correta entre os dois
+CSVs é `timestamp` (ambos gravam time.time()), combinada por proximidade — em
+pandas: `pd.merge_asof(metrics_df.sort_values('timestamp'),
+query_latency_df.sort_values('timestamp'), on='timestamp', direction='nearest')`.
 
 Uso:
     python collector.py --mock --qdrant-storage-dir ./qdrant-bin/storage
@@ -90,9 +107,11 @@ def load_sentinels(client):
     return sentinels
 
 
-def measure_unreachable(client, sentinels, sample_size=config.UNREACHABLE_CHECK_SAMPLE_SIZE):
+def measure_sentinel_retrieval_failure(client, sentinels, sample_size=config.SENTINEL_CHECK_SAMPLE_SIZE):
     """Fração de sentinelas amostradas que NÃO se auto-encontram no top-1 de
-    uma busca aproximada (HNSW) pelo próprio vetor — proxy de pontos presos."""
+    uma busca aproximada (HNSW) pelo próprio vetor — PROXY comportamental do
+    "unreachable points phenomenon" de Xiao et al., não a métrica estrutural
+    original (ver nota no topo do arquivo)."""
     if not sentinels:
         return None, 0
     sample = random.sample(sentinels, min(sample_size, len(sentinels)))
@@ -107,14 +126,15 @@ def measure_unreachable(client, sentinels, sample_size=config.UNREACHABLE_CHECK_
     return failures / len(sample), len(sample)
 
 
-def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do_unreachable: bool):
+def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do_sentinel_check: bool, poll_idx: int):
     info = client.get_collection(config.COLLECTION_NAME)
     qproc = find_qdrant_process()
-    unreachable_fraction, unreachable_n = (
-        measure_unreachable(client, sentinels) if do_unreachable else (None, 0)
+    failure_rate, sample_n = (
+        measure_sentinel_retrieval_failure(client, sentinels) if do_sentinel_check else (None, 0)
     )
     row = {
         "timestamp": time.time(),
+        "poll_idx": poll_idx,
         "points_count": info.points_count,
         "indexed_vectors_count": info.indexed_vectors_count,
         "segments_count": info.segments_count,
@@ -125,8 +145,8 @@ def poll_once(client, embedder, storage_dir: str, do_recall: bool, sentinels, do
         "system_cpu_pct": psutil.cpu_percent(interval=0.5),
         "system_mem_used_pct": psutil.virtual_memory().percent,
         "recall_at_k": measure_recall(client, embedder) if do_recall else None,
-        "unreachable_fraction": unreachable_fraction,
-        "unreachable_sample_size": unreachable_n,
+        "sentinel_retrieval_failure_rate": failure_rate,
+        "sentinel_sample_size": sample_n,
     }
     return row
 
@@ -139,15 +159,15 @@ def run(duration_seconds: float, use_mock: bool, storage_dir: str, out_csv: str)
     sentinels = load_sentinels(client)
     if not sentinels:
         print("[collector] AVISO: nenhuma sentinela encontrada (rode ingest.py "
-              "com SENTINEL_FRACTION > 0 antes) — unreachable_fraction ficará vazio.")
+              "com SENTINEL_FRACTION > 0 antes) — sentinel_retrieval_failure_rate ficará vazio.")
     else:
         print(f"[collector] {len(sentinels)} sentinelas carregadas para o teste "
-              f"de auto-alcançabilidade.")
+              f"de auto-alcançabilidade (proxy de unreachable points).")
 
-    fieldnames = ["timestamp", "points_count", "indexed_vectors_count", "segments_count",
-                  "status", "optimizer_status", "qdrant_rss_mb", "storage_disk_mb",
-                  "system_cpu_pct", "system_mem_used_pct", "recall_at_k",
-                  "unreachable_fraction", "unreachable_sample_size"]
+    fieldnames = ["timestamp", "poll_idx", "points_count", "indexed_vectors_count",
+                  "segments_count", "status", "optimizer_status", "qdrant_rss_mb",
+                  "storage_disk_mb", "system_cpu_pct", "system_mem_used_pct", "recall_at_k",
+                  "sentinel_retrieval_failure_rate", "sentinel_sample_size"]
     write_header = not os.path.exists(out_csv)
 
     with open(out_csv, "a", newline="") as f:
@@ -159,8 +179,8 @@ def run(duration_seconds: float, use_mock: bool, storage_dir: str, out_csv: str)
         poll_idx = 0
         while time.time() - start < duration_seconds:
             do_recall = (poll_idx % config.RECALL_CHECK_EVERY_N_POLLS == 0)
-            do_unreachable = (poll_idx % config.UNREACHABLE_CHECK_EVERY_N_POLLS == 0)
-            row = poll_once(client, embedder, storage_dir, do_recall, sentinels, do_unreachable)
+            do_sentinel_check = (poll_idx % config.SENTINEL_CHECK_EVERY_N_POLLS == 0)
+            row = poll_once(client, embedder, storage_dir, do_recall, sentinels, do_sentinel_check, poll_idx)
             writer.writerow(row)
             f.flush()
             print(f"[collector] {row}")

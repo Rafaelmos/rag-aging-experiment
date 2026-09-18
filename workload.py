@@ -13,9 +13,25 @@ Três modos:
   natural:    ciclo de vida mais realista — taxa de churn varia ao longo do tempo,
               update = delete+insert do mesmo doc_id lógico (nova "versão").
 
-Em todos os modos, cada consulta tem sua latência cronometrada e gravada em
-QUERY_LATENCY_CSV (timestamp, mode, cycle, query_id, latency_ms) — dá pra
-calcular p50/p95/p99 e throughput depois, por janela de tempo.
+Em todos os modos, cada consulta e cada operação de escrita do churn (busca de
+candidatos, delete, insert) têm sua latência cronometrada e gravada em
+QUERY_LATENCY_CSV (timestamp, mode, cycle, operation, query_id, n_items,
+latency_ms) — dá pra calcular p50/p95/p99 e throughput depois, por operação e
+por janela de tempo. "Eficiência de update" é uma das duas métricas centrais
+do artigo do Xiao et al. (ao lado do crescimento de pontos inalcançáveis), por
+isso as operações de escrita são cronometradas separadamente das consultas.
+
+IMPORTANTE — nem toda operação registrada é "custo de update" no mesmo sentido:
+  - `delete` e `insert`: métricas PRIMÁRIAS — são as chamadas que de fato alteram
+    a coleção/o índice HNSW. É o que corresponde ao "update time" do Xiao et al.
+  - `scroll_candidates`: métrica AUXILIAR — é o custo de ESTE workload decidir
+    quais IDs deletar (uma escolha de implementação nossa, não uma operação de
+    manutenção do HNSW). Útil pra saber se a seleção de candidatos fica mais cara
+    com o tempo, mas não some ela com delete/insert achando que é "tempo de update
+    do HNSW" — não é a mesma coisa.
+  Se quiser um "custo total do ciclo de churn" agregado, é uma soma trivial em
+  cima do CSV (groupby cycle, somar latency_ms das três operações) — não
+  precisa de instrumentação nova pra isso, fica pra fase de análise.
 
 IMPORTANTE: as consultas usam um conjunto FIXO, gerado uma única vez no início
 da execução e reutilizado em todos os ciclos — não são consultas novas e
@@ -64,10 +80,20 @@ def _init_latency_csv(path: str):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     write_header = not os.path.exists(path)
     f = open(path, "a", newline="")
-    writer = csv.DictWriter(f, fieldnames=["timestamp", "mode", "cycle", "query_id", "latency_ms"])
+    writer = csv.DictWriter(f, fieldnames=[
+        "timestamp", "mode", "cycle", "operation", "query_id", "n_items", "latency_ms",
+    ])
     if write_header:
         writer.writeheader()
     return f, writer
+
+
+def _log_latency(writer, mode, cycle_idx, operation, latency_ms, query_id=None, n_items=1):
+    writer.writerow({
+        "timestamp": time.time(), "mode": mode, "cycle": cycle_idx,
+        "operation": operation, "query_id": query_id, "n_items": n_items,
+        "latency_ms": round(latency_ms, 3),
+    })
 
 
 def run_queries(client, fixed_queries, latency_writer, mode: str, cycle_idx: int, k=5):
@@ -75,10 +101,7 @@ def run_queries(client, fixed_queries, latency_writer, mode: str, cycle_idx: int
         t0 = time.perf_counter()
         client.query_points(config.COLLECTION_NAME, query=q["vector"], limit=k)
         latency_ms = (time.perf_counter() - t0) * 1000
-        latency_writer.writerow({
-            "timestamp": time.time(), "mode": mode, "cycle": cycle_idx,
-            "query_id": q["query_id"], "latency_ms": round(latency_ms, 3),
-        })
+        _log_latency(latency_writer, mode, cycle_idx, "query", latency_ms, query_id=q["query_id"])
 
 
 def get_deletable_ids(client, limit=10000):
@@ -98,7 +121,7 @@ def get_deletable_ids(client, limit=10000):
     return ids
 
 
-def churn_cycle(client, embedder, mode: str, cycle_idx: int):
+def churn_cycle(client, embedder, mode: str, cycle_idx: int, latency_writer):
     if mode == "control":
         # execução de controle: nenhuma escrita, só existe pra ter a mesma
         # estrutura de retorno que os outros modos.
@@ -116,10 +139,17 @@ def churn_cycle(client, embedder, mode: str, cycle_idx: int):
     # --- delete (ou update = delete+insert do "mesmo" doc) ---
     # nunca deleta sentinelas — elas ficam intactas do início ao fim, servindo
     # de referência pro teste de auto-alcançabilidade no collector.py.
+    t0 = time.perf_counter()
     existing_ids = get_deletable_ids(client, limit=5000)
+    _log_latency(latency_writer, mode, cycle_idx, "scroll_candidates",
+                 (time.perf_counter() - t0) * 1000, n_items=len(existing_ids))
+
     to_delete = random.sample(existing_ids, min(n_delete, len(existing_ids))) if existing_ids else []
     if to_delete:
+        t0 = time.perf_counter()
         client.delete(config.COLLECTION_NAME, points_selector=to_delete)
+        _log_latency(latency_writer, mode, cycle_idx, "delete",
+                     (time.perf_counter() - t0) * 1000, n_items=len(to_delete))
 
     # --- insert (documentos "novos", entrando no corpus) ---
     texts = [random_text() for _ in range(n_insert)]
@@ -134,7 +164,10 @@ def churn_cycle(client, embedder, mode: str, cycle_idx: int):
         )
         for i, (t, v) in enumerate(zip(texts, vectors))
     ]
+    t0 = time.perf_counter()
     client.upsert(config.COLLECTION_NAME, points=points, wait=True)
+    _log_latency(latency_writer, mode, cycle_idx, "insert",
+                 (time.perf_counter() - t0) * 1000, n_items=len(points))
 
     return {"deleted": len(to_delete), "inserted": len(points)}
 
@@ -152,7 +185,8 @@ def run(mode: str, duration_seconds: float, use_mock: bool, latency_csv: str):
         while time.time() - start < duration_seconds:
             run_queries(client, fixed_queries, lat_writer, mode, cycle_idx)
             lat_file.flush()
-            stats = churn_cycle(client, embedder, mode, cycle_idx)
+            stats = churn_cycle(client, embedder, mode, cycle_idx, lat_writer)
+            lat_file.flush()
             print(f"[workload] ciclo {cycle_idx}: +{stats['inserted']} -{stats['deleted']}")
             cycle_idx += 1
             time.sleep(config.CYCLE_INTERVAL_SECONDS)
