@@ -68,6 +68,13 @@ QUERY_BATCH_SIZE = 5
 # então mesmo 1 doc/ciclo já é um volume de churn substancial em nº de chunks.
 CHURN_INSERT_PER_CYCLE = 1
 CHURN_DELETE_PER_CYCLE = 1
+# Amplitude do modo natural: quanto o fator de intensidade pode multiplicar a
+# base ao longo da janela de 20 ciclos (ver workload.churn_cycle). Com a base
+# de 1 artigo/ciclo, uma amplitude pequena não gera variação visível depois
+# do arredondamento — por isso maior que o "0.5" implícito do desenho anterior
+# (que fazia sentido quando a base era 5 chunks/ciclo). No pico do ciclo de 20,
+# o fator chega a ~1 + AMPLITUDE (ex.: com 4.0, pico ≈ 5x a base).
+NATURAL_CHURN_AMPLITUDE = 4.0
 CYCLE_INTERVAL_SECONDS = 2.0
 
 # --- Coletor ---

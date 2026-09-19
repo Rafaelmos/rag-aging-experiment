@@ -187,6 +187,17 @@ def save_reservoir(state):
     os.replace(tmp_path, config.RESERVOIR_FILE)  # troca atômica, evita arquivo truncado se cair no meio
 
 
+def _stochastic_round(x: float) -> int:
+    """Arredonda x pra baixo ou pra cima com probabilidade igual à parte
+    fracionária — ex.: 1,7 vira 2 em 70% das vezes, 1 nos outros 30%. Sem
+    isso, int() sempre trunca pra baixo, e com uma base pequena (1 artigo)
+    qualquer fator abaixo de 2,0 fica sempre igual a 1 — a variação do modo
+    natural desaparecia sob a base de artigo, mesmo existindo no cálculo do
+    fator (foi exatamente esse bug que ficou visível na prática)."""
+    base = int(x)
+    return base + (1 if random.random() < (x - base) else 0)
+
+
 def churn_cycle(state, client, mode: str, cycle_idx: int, latency_writer):
     if mode == "control":
         return {"deleted": 0, "inserted": 0, "docs_deleted": 0, "docs_inserted": 0}
@@ -195,10 +206,13 @@ def churn_cycle(state, client, mode: str, cycle_idx: int, latency_writer):
     n_insert = config.CHURN_INSERT_PER_CYCLE
 
     if mode == "natural":
-        # taxa de churn varia ao longo do tempo (proxy simples de workload shift)
-        factor = 1.0 + 0.5 * (1 + random.random()) * (cycle_idx % 20) / 20
-        n_delete = max(1, int(n_delete * factor))
-        n_insert = max(1, int(n_insert * factor))
+        # taxa de churn oscila ao longo do tempo (proxy simples de workload
+        # shift) — cresce e some a cada janela de 20 ciclos. Amplitude maior
+        # que antes (ver config.NATURAL_CHURN_AMPLITUDE): com base de 1
+        # artigo/ciclo, uma amplitude pequena não gera variação visível.
+        factor = 1.0 + config.NATURAL_CHURN_AMPLITUDE * 0.5 * (1 + random.random()) * (cycle_idx % 20) / 20
+        n_delete = max(1, _stochastic_round(n_delete * factor))
+        n_insert = max(1, _stochastic_round(n_insert * factor))
 
     active_ids = list(state["active"].keys())
     reservoir_ids = list(state["reservoir"].keys())
