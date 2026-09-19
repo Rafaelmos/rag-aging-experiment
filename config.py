@@ -12,7 +12,7 @@ Ajuste os valores aqui em vez de espalhar constantes pelo código.
 # mostrou latência ~N vezes a latência de uma query — consistente com overhead
 # fixo por chamada, não com processamento real do Qdrant.
 QDRANT_HOST = "127.0.0.1"
-QDRANT_PORT = 6333
+QDRANT_PORT = 6334
 # timeout do cliente em segundos. Default do qdrant-client é baixo demais pra
 # operações que competem com o otimizador rodando em background sob churn
 # pesado — um timeout aqui não deve derrubar uma execução de horas (ver
