@@ -91,7 +91,16 @@ def _embed_all(records, embedder, batch_size=64):
 
 def partition_documents(records):
     """Agrupa os chunks por doc_id (artigo) e sorteia a partição
-    sentinela / reservatório / ativos, no nível de artigo."""
+    sentinela / reservatório / ativos, no nível de artigo.
+
+    Usa uma seed fixa (config.PARTITION_RANDOM_SEED) só pra esse sorteio —
+    assim, control/natural/artificial partem exatamente da MESMA partição
+    (mesmos artigos sentinela/reservatório/ativos) mesmo rodando
+    `ingest.py --recreate` de novo entre um cenário e outro. Isola o
+    comportamento do churn como a única diferença real entre os três, em vez
+    de misturar isso com "qual artigo caiu em qual grupo por sorte". Não usa
+    essa seed pra mais nada — as escolhas de churn em si (workload.py)
+    continuam aleatórias e diferem entre execuções, como devem ser."""
     by_doc = defaultdict(list)
     doc_order = []
     for r in records:
@@ -100,7 +109,8 @@ def partition_documents(records):
         by_doc[r["doc_id"]].append(r)
 
     doc_ids = list(doc_order)
-    random.shuffle(doc_ids)
+    partition_rng = random.Random(config.PARTITION_RANDOM_SEED)
+    partition_rng.shuffle(doc_ids)
     n_docs = len(doc_ids)
     n_sentinel = int(n_docs * config.SENTINEL_FRACTION)
     n_reservoir = int(n_docs * config.RESERVOIR_FRACTION)

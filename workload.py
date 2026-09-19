@@ -1,54 +1,34 @@
 """
-Cliente: gera carga contínua de consultas (+ churn, dependendo do modo) sobre a
-coleção, simulando um RAG em produção.
+Gerador de carga: executa um dos quatro cenários experimentais (ver scenarios.py).
 
-Três modos:
+    C0 — c0_idle          sem consultas, sem atualizações
+    C1 — c1_stable        consultas fixas, sem atualizações
+    C2 — c2_steady_churn  consultas fixas + churn regular (k docs/ciclo)
+    C3 — c3_bursty_churn  consultas fixas + churn em rajada (mesma média de C2)
 
-  control:    só consultas, ZERO churn. Linha de base — isola o que vem só de
-              rodar consultas continuamente (sem update nenhum), pra depois
-              comparar contra artificial/natural e atribuir a degradação ao
-              churn especificamente, não a qualquer efeito de ficar rodando.
-  artificial: churn agressivo em ciclo fixo — estressa deliberadamente o
-              mecanismo de tombstone/segmento pra observar o pior caso.
-  natural:    ciclo de vida mais realista — taxa de churn varia ao longo do
-              tempo (proxy simples de workload shift).
-
-CHURN REALISTA EM NÍVEL DE ARTIGO (não mais texto sintético):
+CHURN EM NÍVEL DE ARTIGO, COM CORPUS 100% REAL:
 Uma fração dos artigos (config.RESERVOIR_FRACTION) é embutida no ingest mas
-mantida FORA do índice inicial — o "reservatório", salvo em config.RESERVOIR_FILE.
-A cada ciclo de churn, o workload troca artigos: remove N artigos do corpus
-ativo (todos os seus chunks) e insere N artigos do reservatório — o artigo
-removido volta pro reservatório, podendo ser reinserido depois. O corpus
-permanece 100% real e semântico a execução inteira, em vez de ser diluído por
-texto sintético (o desenho anterior tinha meia-vida de chunk real de ~15min
-sob churn agressivo — ver conversa). Vetores nunca são recomputados: o mesmo
-texto sempre carrega o mesmo embedding, guardado desde o ingest.
+mantida FORA do índice inicial — o "reservatório", salvo em
+config.RESERVOIR_FILE. Em C2/C3, cada ciclo de churn troca artigos inteiros:
+remove N artigos do corpus ativo (todos os seus chunks) e admite N artigos do
+reservatório; o artigo removido volta ao reservatório e pode ser readmitido
+depois. O corpus permanece real e semântico a execução inteira, em vez de ser
+diluído por texto sintético.
 
-Isso também elimina o antigo passo "scroll_candidates": como o workload já
-mantém em memória qual artigo está ativo/no reservatório e quais point_ids
-cada um tem no Qdrant no momento, não precisa mais perguntar ao Qdrant "quais
-IDs existem" a cada ciclo — só na inicialização (ver load_state()).
+Vetores nunca são recomputados: o mesmo texto sempre carrega o mesmo embedding,
+guardado desde o ingest. Só o point_id muda ao reinserir — é exatamente o par
+delete+insert que se quer estressar no índice HNSW.
 
-Em todos os modos, cada consulta e cada operação de escrita do churn (delete,
-insert) têm sua latência cronometrada e gravada em QUERY_LATENCY_CSV
-(timestamp, mode, cycle, operation, query_id, n_items, latency_ms, success) —
-dá pra calcular p50/p95/p99 e throughput depois, por operação e por janela de
-tempo. "Eficiência de update" é uma das duas métricas centrais do artigo do
-Xiao et al. (ao lado do crescimento de pontos inalcançáveis), por isso as
-operações de escrita são cronometradas separadamente das consultas.
-
-IMPORTANTE: as consultas usam um conjunto FIXO, gerado uma única vez no início
-da execução e reutilizado em todos os ciclos — não são consultas novas e
-aleatórias a cada rodada. Isso é proposital: tanto pra comparar a latência da
-MESMA consulta ao longo do tempo (em vez de misturar consultas diferentes numa
-mesma série), quanto porque a Fase 2 (knowledge drift) depende de perguntas
-fixas cuja resposta correta muda com a atualização — já deixamos a estrutura
-pronta pra isso. (Essas consultas ainda são texto sintético — ground truth
-real de perguntas/respostas sobre os artigos é uma integração pendente,
-separada desta mudança.)
+O que é registrado em QUERY_LATENCY_CSV:
+    timestamp, scenario, cycle, operation, query_id, n_items, latency_ms, success
+com operation ∈ {query, delete, insert}. `delete` e `insert` são as métricas
+PRIMÁRIAS de custo de atualização (o "update time" de Xiao et al.); `n_items`
+é o número de CHUNKS envolvidos, necessário para normalizar latência por item
+quando o tamanho do lote varia (C3).
 
 Uso:
-    python workload.py --mock --mode artificial --duration 300
+    python workload.py --scenario c2_steady_churn --duration 86400
+    python workload.py --scenario c0_idle --duration 86400
 """
 import argparse
 import csv
@@ -63,27 +43,16 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
 
 import config
+import run_metadata
+import scenarios
 from embeddings import get_embedder
+from queryset import build_query_set
 from resilience import retry_call, CallFailed
 
 
 def get_client() -> QdrantClient:
     return QdrantClient(host=config.QDRANT_HOST, port=config.QDRANT_PORT,
-                         timeout=config.QDRANT_CLIENT_TIMEOUT_SECONDS)
-
-
-def random_text(n_words: int = 50) -> str:
-    vocab = ["dado", "modelo", "índice", "consulta", "sistema", "vetor", "grafo",
-             "memória", "latência", "throughput", "segmento", "tombstone", "aging"]
-    return " ".join(random.choice(vocab) for _ in range(n_words))
-
-
-def build_fixed_query_set(embedder, n: int = config.QUERY_BATCH_SIZE):
-    """Gera N consultas uma única vez (texto + embedding) para reuso em todos
-    os ciclos da execução — ver nota no topo do arquivo."""
-    texts = [random_text() for _ in range(n)]
-    vectors = embedder.encode(texts)
-    return [{"query_id": i, "text": t, "vector": v} for i, (t, v) in enumerate(zip(texts, vectors))]
+                        timeout=config.QDRANT_CLIENT_TIMEOUT_SECONDS)
 
 
 def _init_latency_csv(path: str):
@@ -91,34 +60,37 @@ def _init_latency_csv(path: str):
     write_header = not os.path.exists(path)
     f = open(path, "a", newline="")
     writer = csv.DictWriter(f, fieldnames=[
-        "timestamp", "mode", "cycle", "operation", "query_id", "n_items", "latency_ms", "success",
+        "timestamp", "scenario", "cycle", "operation", "query_id",
+        "n_items", "latency_ms", "success",
     ])
     if write_header:
         writer.writeheader()
     return f, writer
 
 
-def _log_latency(writer, mode, cycle_idx, operation, latency_ms, query_id=None, n_items=1, success=True):
+def _log_latency(writer, scenario, cycle_idx, operation, latency_ms,
+                 query_id=None, n_items=1, success=True):
     writer.writerow({
-        "timestamp": time.time(), "mode": mode, "cycle": cycle_idx,
+        "timestamp": time.time(), "scenario": scenario, "cycle": cycle_idx,
         "operation": operation, "query_id": query_id, "n_items": n_items,
         "latency_ms": round(latency_ms, 3) if latency_ms is not None else None,
         "success": success,
     })
 
 
-def run_queries(client, fixed_queries, latency_writer, mode: str, cycle_idx: int, k=5):
+def run_queries(client, fixed_queries, latency_writer, scenario: str, cycle_idx: int, k=5):
     for q in fixed_queries:
         t0 = time.perf_counter()
         try:
-            retry_call(client.query_points, config.COLLECTION_NAME, query=q["vector"], limit=k,
-                       label=f"query[{q['query_id']}]")
+            retry_call(client.query_points, config.COLLECTION_NAME, query=q["vector"],
+                       limit=k, label=f"query[{q['query_id']}]")
             latency_ms = (time.perf_counter() - t0) * 1000
-            _log_latency(latency_writer, mode, cycle_idx, "query", latency_ms, query_id=q["query_id"])
+            _log_latency(latency_writer, scenario, cycle_idx, "query", latency_ms,
+                         query_id=q["query_id"])
         except CallFailed:
-            # falhou mesmo após os retries — registra o erro e segue pro
-            # próximo, não derruba a execução inteira por causa de 1 consulta.
-            _log_latency(latency_writer, mode, cycle_idx, "query", None,
+            # falhou mesmo após os retries — registra e segue para a próxima,
+            # não derruba uma execução de 24h por causa de uma consulta.
+            _log_latency(latency_writer, scenario, cycle_idx, "query", None,
                          query_id=q["query_id"], success=False)
 
 
@@ -126,9 +98,7 @@ def load_state(client):
     """Reconstrói o estado de churn em memória: quais artigos estão ativos no
     Qdrant agora (fonte da verdade: um scroll único na inicialização, não a
     cada ciclo) e quais estão no reservatório (do arquivo salvo pelo ingest.py
-    OU pela própria run() anterior — ver save_reservoir()). Cada chunk carrega
-    seu texto e vetor já calculados — nunca recomputamos embedding de um
-    artigo que já foi visto antes, só id novo ao reinserir."""
+    ou por uma execução anterior — ver save_reservoir())."""
     reservoir = {}
     if os.path.exists(config.RESERVOIR_FILE):
         with open(config.RESERVOIR_FILE, "rb") as f:
@@ -153,18 +123,15 @@ def load_state(client):
         if next_offset is None:
             break
 
-    # ATENÇÃO — desincronização entre reservoir.pkl e o Qdrant: se este processo
-    # for reiniciado após uma interrupção (ex.: o PC desligar no meio de uma
-    # execução), reservoir.pkl pode listar como "reservatório" um artigo que na
-    # verdade já foi admitido pra dentro do índice numa execução anterior deste
-    # mesmo workload.py — o scroll acima é a fonte da verdade sobre o que está
-    # de fato ativo, então removemos do reservatório carregado qualquer doc_id
-    # que já apareça como ativo, evitando reinserir conteúdo duplicado.
+    # Desincronização entre reservoir.pkl e o Qdrant: se este processo for
+    # reiniciado após uma interrupção, o arquivo pode listar como "reservatório"
+    # um artigo que já foi admitido ao índice. O scroll acima é a fonte da
+    # verdade, então removemos do reservatório o que já está ativo.
     dup = set(reservoir) & set(active)
     if dup:
         print(f"[workload] AVISO: {len(dup)} artigo(s) apareciam tanto no reservatório salvo "
               f"quanto já ativos no Qdrant (provável retomada após interrupção) — "
-              f"removendo do reservatório pra não duplicar.")
+              f"removendo do reservatório para não duplicar.")
         for doc_id in dup:
             del reservoir[doc_id]
 
@@ -172,54 +139,46 @@ def load_state(client):
 
 
 def save_reservoir(state):
-    """Persiste o reservatório atual em disco, sobrescrevendo o que o
-    ingest.py salvou originalmente. Chamado a cada ciclo — se o processo for
-    interrompido e reiniciado, load_state() vai ler o estado correto mais
-    recente, não o estado original do ingest."""
+    """Persiste o reservatório a cada ciclo (escrita atômica), para que uma
+    retomada após interrupção leia o estado correto, e não o estado do ingest."""
     to_save = {
-        doc_id: [{"chunk_id": c["chunk_id"], "text": c["text"], "source": c["source"], "vector": c["vector"]}
-                  for c in chunks]
+        doc_id: [{"chunk_id": c["chunk_id"], "text": c["text"],
+                  "source": c["source"], "vector": c["vector"]} for c in chunks]
         for doc_id, chunks in state["reservoir"].items()
     }
     tmp_path = config.RESERVOIR_FILE + ".tmp"
     with open(tmp_path, "wb") as f:
         pickle.dump(to_save, f)
-    os.replace(tmp_path, config.RESERVOIR_FILE)  # troca atômica, evita arquivo truncado se cair no meio
+    os.replace(tmp_path, config.RESERVOIR_FILE)
 
 
-def _stochastic_round(x: float) -> int:
-    """Arredonda x pra baixo ou pra cima com probabilidade igual à parte
-    fracionária — ex.: 1,7 vira 2 em 70% das vezes, 1 nos outros 30%. Sem
-    isso, int() sempre trunca pra baixo, e com uma base pequena (1 artigo)
-    qualquer fator abaixo de 2,0 fica sempre igual a 1 — a variação do modo
-    natural desaparecia sob a base de artigo, mesmo existindo no cálculo do
-    fator (foi exatamente esse bug que ficou visível na prática)."""
-    base = int(x)
-    return base + (1 if random.random() < (x - base) else 0)
-
-
-def churn_cycle(state, client, mode: str, cycle_idx: int, latency_writer):
-    if mode == "control":
-        return {"deleted": 0, "inserted": 0, "docs_deleted": 0, "docs_inserted": 0}
-
-    n_delete = config.CHURN_DELETE_PER_CYCLE
-    n_insert = config.CHURN_INSERT_PER_CYCLE
-
-    if mode == "natural":
-        # taxa de churn oscila ao longo do tempo (proxy simples de workload
-        # shift) — cresce e some a cada janela de 20 ciclos. Amplitude maior
-        # que antes (ver config.NATURAL_CHURN_AMPLITUDE): com base de 1
-        # artigo/ciclo, uma amplitude pequena não gera variação visível.
-        factor = 1.0 + config.NATURAL_CHURN_AMPLITUDE * 0.5 * (1 + random.random()) * (cycle_idx % 20) / 20
-        n_delete = max(1, _stochastic_round(n_delete * factor))
-        n_insert = max(1, _stochastic_round(n_insert * factor))
+def churn_cycle(state, client, policy, cycle_idx: int, latency_writer, rng):
+    """Troca `policy.docs_for_cycle(cycle_idx)` artigos entre o índice e o
+    reservatório. Retorna contagens de artigos e de chunks efetivamente movidos."""
+    scenario = policy.scenario
+    n_docs = policy.docs_for_cycle(cycle_idx)
+    if n_docs <= 0:
+        # ciclo ocioso — legítimo em C3, onde o padrão de rajada tem vales.
+        return {"deleted": 0, "inserted": 0, "docs_deleted": 0, "docs_inserted": 0,
+                "docs_planned": 0, "truncated": 0}
 
     active_ids = list(state["active"].keys())
     reservoir_ids = list(state["reservoir"].keys())
-    to_evict = random.sample(active_ids, min(n_delete, len(active_ids))) if active_ids else []
-    to_admit = random.sample(reservoir_ids, min(n_insert, len(reservoir_ids))) if reservoir_ids else []
+    to_evict = rng.sample(active_ids, min(n_docs, len(active_ids))) if active_ids else []
+    to_admit = rng.sample(reservoir_ids, min(n_docs, len(reservoir_ids))) if reservoir_ids else []
 
-    # --- delete: remove artigos inteiros do corpus ativo, volta pro reservatório ---
+    # Truncamento silencioso destruiria a comparabilidade entre C2 e C3: se o
+    # reservatório não tem artigos suficientes para uma rajada, C3 acaba
+    # executando MENOS churn total que C2 e a diferença entre os cenários
+    # deixa de ser só a distribuição temporal. Contabilizamos para que isso
+    # apareça no log e nos metadados, em vez de passar despercebido.
+    truncated = max(0, n_docs - len(to_admit)) + max(0, n_docs - len(to_evict))
+    if truncated:
+        print(f"[workload] AVISO ciclo {cycle_idx}: lote truncado "
+              f"(pedidos {n_docs} doc(s), disponíveis {len(to_admit)} no reservatório / "
+              f"{len(to_evict)} ativos). Volume de churn abaixo do planejado.")
+
+    # --- delete: remove artigos inteiros do índice; voltam ao reservatório ---
     point_ids_to_delete = [c["point_id"] for doc_id in to_evict for c in state["active"][doc_id]]
     n_deleted = 0
     if point_ids_to_delete:
@@ -227,11 +186,11 @@ def churn_cycle(state, client, mode: str, cycle_idx: int, latency_writer):
             t0 = time.perf_counter()
             retry_call(client.delete, config.COLLECTION_NAME,
                        points_selector=point_ids_to_delete, label="delete")
-            _log_latency(latency_writer, mode, cycle_idx, "delete",
+            _log_latency(latency_writer, scenario, cycle_idx, "delete",
                          (time.perf_counter() - t0) * 1000, n_items=len(point_ids_to_delete))
             n_deleted = len(point_ids_to_delete)
         except CallFailed:
-            _log_latency(latency_writer, mode, cycle_idx, "delete", None,
+            _log_latency(latency_writer, scenario, cycle_idx, "delete", None,
                          n_items=len(point_ids_to_delete), success=False)
     for doc_id in to_evict:
         chunks = state["active"].pop(doc_id)
@@ -239,7 +198,7 @@ def churn_cycle(state, client, mode: str, cycle_idx: int, latency_writer):
             c["point_id"] = None
         state["reservoir"][doc_id] = chunks
 
-    # --- insert: admite artigos do reservatório, vetores reaproveitados do ingest ---
+    # --- insert: admite artigos do reservatório, reaproveitando os vetores ---
     points = []
     for doc_id in to_admit:
         for c in state["reservoir"][doc_id]:
@@ -254,56 +213,110 @@ def churn_cycle(state, client, mode: str, cycle_idx: int, latency_writer):
     if points:
         try:
             t0 = time.perf_counter()
-            retry_call(client.upsert, config.COLLECTION_NAME, points=points, wait=True, label="insert")
-            _log_latency(latency_writer, mode, cycle_idx, "insert",
+            retry_call(client.upsert, config.COLLECTION_NAME, points=points,
+                       wait=True, label="insert")
+            _log_latency(latency_writer, scenario, cycle_idx, "insert",
                          (time.perf_counter() - t0) * 1000, n_items=len(points))
             n_inserted = len(points)
         except CallFailed:
-            _log_latency(latency_writer, mode, cycle_idx, "insert", None,
+            _log_latency(latency_writer, scenario, cycle_idx, "insert", None,
                          n_items=len(points), success=False)
     for doc_id in to_admit:
         state["active"][doc_id] = state["reservoir"].pop(doc_id)
 
     return {"deleted": n_deleted, "inserted": n_inserted,
-            "docs_deleted": len(to_evict), "docs_inserted": len(to_admit)}
+            "docs_deleted": len(to_evict), "docs_inserted": len(to_admit),
+            "docs_planned": n_docs, "truncated": truncated}
 
 
-def run(mode: str, duration_seconds: float, use_mock: bool, latency_csv: str):
+def run(scenario: str, duration_seconds: float, use_mock: bool, latency_csv: str):
+    scenario = scenarios.resolve_scenario(scenario)
+    policy = scenarios.ChurnPolicy(scenario, config.CHURN_DOCS_PER_CYCLE,
+                                   config.CHURN_BURST_PATTERN)
+    rng = random.Random(config.CHURN_RANDOM_SEED)
+
     client = get_client()
-    embedder = get_embedder(use_mock=use_mock)
-    fixed_queries = build_fixed_query_set(embedder)
-    state = load_state(client)
+    meta_path = run_metadata.write(run_metadata.collect(
+        scenario, "workload", duration_seconds, client,
+        extra={"latency_csv": latency_csv, "use_mock": use_mock}))
+
+    print(f"[workload] {policy.describe()}")
+    print(f"[workload] duração: {duration_seconds}s | metadados: {meta_path}")
+
+    fixed_queries = []
+    state = {"active": {}, "reservoir": {}}
+    if policy.does_queries:
+        embedder = get_embedder(use_mock=use_mock)
+        fixed_queries = build_query_set(embedder, config.QUERY_BATCH_SIZE)
+        print(f"[workload] {len(fixed_queries)} consultas fixas de domínio carregadas")
+    if policy.does_churn:
+        state = load_state(client)
+        print(f"[workload] estado inicial: {len(state['active'])} artigos ativos, "
+              f"{len(state['reservoir'])} no reservatório")
+        # O reservatório precisa comportar o maior lote do cenário; senão as
+        # rajadas de C3 são truncadas e o volume total deixa de bater com C2.
+        max_batch = (max(config.CHURN_BURST_PATTERN) if policy.scenario == scenarios.C3_BURSTY
+                     else config.CHURN_DOCS_PER_CYCLE)
+        if len(state["reservoir"]) < max_batch:
+            print(f"[workload] AVISO: reservatório tem {len(state['reservoir'])} artigo(s), "
+                  f"mas o maior lote deste cenário é {max_batch}. Lotes serão truncados e o "
+                  f"volume total de churn ficará abaixo do planejado — aumente "
+                  f"RESERVOIR_FRACTION ou use um corpus maior antes de uma execução válida.")
+
     lat_file, lat_writer = _init_latency_csv(latency_csv)
     start = time.time()
     cycle_idx = 0
-    print(f"[workload] iniciando modo='{mode}' por {duration_seconds}s "
-          f"com {len(fixed_queries)} consultas fixas")
-    print(f"[workload] estado inicial: {len(state['active'])} artigos ativos, "
-          f"{len(state['reservoir'])} artigos no reservatório")
+    total_docs_churned = 0
+    total_docs_planned = 0
+    total_truncated = 0
     try:
         while time.time() - start < duration_seconds:
-            run_queries(client, fixed_queries, lat_writer, mode, cycle_idx)
-            lat_file.flush()
-            stats = churn_cycle(state, client, mode, cycle_idx, lat_writer)
-            lat_file.flush()
-            if mode != "control":
+            if policy.does_queries:
+                run_queries(client, fixed_queries, lat_writer, scenario, cycle_idx)
+                lat_file.flush()
+            if policy.does_churn:
+                stats = churn_cycle(state, client, policy, cycle_idx, lat_writer, rng)
+                lat_file.flush()
                 save_reservoir(state)
-            print(f"[workload] ciclo {cycle_idx}: +{stats['docs_inserted']} artigo(s) "
-                  f"({stats['inserted']} chunks) -{stats['docs_deleted']} artigo(s) "
-                  f"({stats['deleted']} chunks)")
+                total_docs_churned += stats["docs_inserted"]
+                total_docs_planned += stats["docs_planned"]
+                total_truncated += stats["truncated"]
+                print(f"[workload] ciclo {cycle_idx}: +{stats['docs_inserted']} artigo(s) "
+                      f"({stats['inserted']} chunks) -{stats['docs_deleted']} artigo(s) "
+                      f"({stats['deleted']} chunks)")
+            elif policy.does_queries:
+                print(f"[workload] ciclo {cycle_idx}: {len(fixed_queries)} consultas, sem churn")
             cycle_idx += 1
             time.sleep(config.CYCLE_INTERVAL_SECONDS)
     finally:
         lat_file.close()
-    print(f"[workload] finalizado. estado final: {len(state['active'])} artigos ativos, "
-          f"{len(state['reservoir'])} artigos no reservatório.")
+        run_metadata.finalize(meta_path, cycles_executed=cycle_idx,
+                              total_docs_churned=total_docs_churned,
+                              total_docs_planned=total_docs_planned,
+                              truncated_batches=total_truncated,
+                              actual_duration_seconds=round(time.time() - start, 1))
+
+    print(f"[workload] finalizado: {cycle_idx} ciclos, {total_docs_churned} artigo(s) churnados"
+          f"{f' (planejados: {total_docs_planned})' if policy.does_churn else ''}.")
+    if total_truncated:
+        print(f"[workload] ATENÇÃO: {total_truncated} lote(s) truncado(s) por reservatório "
+              f"insuficiente — o volume de churn não bate com o planejado, o que compromete "
+              f"a comparação C2 vs C3. Revise RESERVOIR_FRACTION antes de usar estes dados.")
+    if policy.does_churn:
+        print(f"[workload] estado final: {len(state['active'])} artigos ativos, "
+              f"{len(state['reservoir'])} no reservatório.")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--mock", action="store_true")
-    parser.add_argument("--mode", choices=["control", "artificial", "natural"], default="artificial")
+    parser = argparse.ArgumentParser(
+        description="Gerador de carga dos cenários C0..C3 de software aging em RAG.")
+    parser.add_argument("--mock", action="store_true",
+                        help="embedding mock (offline), só para validar a mecânica")
+    parser.add_argument("--scenario", "--mode", dest="scenario",
+                        default=scenarios.C2_STEADY,
+                        help=f"cenário: {', '.join(scenarios.ALL_SCENARIOS)} "
+                             f"(aliases do v5 aceitos com aviso)")
     parser.add_argument("--duration", type=float, default=120.0, help="duração em segundos")
     parser.add_argument("--latency-out", default=config.QUERY_LATENCY_CSV)
     args = parser.parse_args()
-    run(args.mode, args.duration, args.mock, args.latency_out)
+    run(args.scenario, args.duration, args.mock, args.latency_out)

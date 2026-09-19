@@ -1,235 +1,445 @@
-# Experimento de software aging em RAG (Qdrant)
+# Software aging em RAG sobre Qdrant/HNSW — pipeline experimental (v6)
 
-Pipeline pra testar a hipótese: RAG em execução contínua, com churn constante de
-documentos, pode envelhecer o índice vetorial (HNSW) — acúmulo de segmentos,
-crescimento de memória/disco, queda de recall e throughput.
+Pipeline para testar se um sistema RAG em execução prolongada, com atualização
+contínua da base de conhecimento, apresenta **software aging** mensurável no
+índice vetorial, mesmo com o corpus ativo de tamanho constante.
 
-Testado e validado com PDFs sintéticos + embedding mock. Nas suas máquina real
-(Windows 11, Ryzen 5 5600G, 32GB RAM, sem GPU) isso roda tranquilo — o modelo de
-embedding usado (`all-MiniLM-L6-v2`, ~80MB, CPU-only) é leve; sem GPU não é
-limitação nenhuma nessa escala (~250 artigos reais, ~7000 chunks).
+O trabalho é uma extensão, no nível de sistema, do fenômeno descrito em
+*"Enhancing HNSW Index for Real-Time Updates: Addressing Unreachable Points and
+Performance Degradation"* (Xiao et al., arXiv:2407.07871). Xiao et al. medem o
+fenômeno **dentro do grafo** do `hnswlib` (acesso de caixa branca, contagem
+estrutural de nós com in-degree zero). Aqui o objeto é um banco vetorial de
+produção (Qdrant), acessível apenas pela API — o que muda tanto os indicadores
+disponíveis quanto o que pode ser afirmado a partir deles. Essa distinção deve
+ser mantida explícita em qualquer texto derivado deste pipeline.
 
-## 1. Instalar o Qdrant (sem Docker — binário nativo)
+---
 
-Existe um `.exe` oficial, não precisa de Docker Desktop:
+## 1. Os quatro cenários experimentais
 
-1. Baixe: https://github.com/qdrant/qdrant/releases/latest → procure
-   `qdrant-x86_64-pc-windows-msvc.zip`
-2. Extraia numa pasta, ex. `C:\qdrant\`
-3. Abra o PowerShell nessa pasta e rode:
-   ```powershell
-   .\qdrant.exe
-   ```
-4. Confirme que subiu acessando http://localhost:6333/dashboard no navegador.
+| Cenário | Consultas | Atualizações | Corpus ativo | Pergunta |
+|---|---|---|---|---|
+| `c0_idle` | não | nenhuma | constante | Existe degradação mesmo sem workload externo? |
+| `c1_stable` | fixas | nenhuma | constante | Consultas repetidas, sem atualizações, degradam? |
+| `c2_steady_churn` | fixas | regulares (k/ciclo) | constante | Inserts/deletes contínuos degradam cumulativamente? |
+| `c3_bursty_churn` | fixas | em rajada (média k) | constante | A *forma temporal* do churn influencia a degradação? |
 
-Se preferir Docker (alternativa, também funciona bem no Windows com Docker
-Desktop + WSL2):
-```powershell
-docker run -p 6333:6333 -p 6334:6334 -v ${PWD}/qdrant_storage:/qdrant/storage qdrant/qdrant
+A progressão C0 → C1 → C2 → C3 permite atribuir uma eventual degradação a uma
+camada específica: ambiente, consultas, atualizações, ou distribuição temporal
+das atualizações.
+
+### Mudança em relação ao v5 (`control` / `artificial` / `natural`)
+
+Os nomes antigos continuam aceitos como aliases (com aviso), mas há uma
+mudança de substância, não só de rótulo:
+
+- `control` → `c1_stable` (equivalente; só o nome mudou)
+- `artificial` → `c2_steady_churn` (equivalente; só o nome mudou)
+- `natural` → **não** é equivalente a `c3_bursty_churn`
+
+O antigo `natural` variava a intensidade do churn por um fator multiplicativo,
+o que fazia seu **volume total** de atualizações divergir do `artificial`. Nas
+execuções de 6h isso foi medido: 124.244 itens contra 95.990 (+29,4%), com gap
+final 90,5% maior. Ou seja, a diferença entre os dois modos não podia ser
+atribuída à forma temporal do churn, porque o volume também diferia —
+confundidor clássico.
+
+Em `c3_bursty_churn`, o padrão de rajada tem média **igual** ao k constante de
+`c2_steady_churn`, e `scenarios.py` **recusa executar** se essa igualdade não
+valer. Os dois cenários passam a diferir apenas pela distribuição temporal.
+
+> Consequência prática: dados do v5 não são comparáveis 1:1 com os do v6 no
+> eixo `natural` vs `c3`. As execuções `control`/`artificial` do v5 continuam
+> comparáveis com `c1`/`c2`, desde que ambiente e corpus sejam os mesmos.
+
+---
+
+## 2. Indicadores coletados
+
+| Camada | Métricas | Papel |
+|---|---|---|
+| Primária — aging | `indexed_vector_excess`, `deleted_vectors_total`, `total_optimized_points`, `storage_disk_mb`, `segments_count`, `plain_segments`, `qdrant_rss_mb`, latência de `delete`/`insert` | detectar acúmulo e degradação do mecanismo de atualização |
+| Secundária — retrieval | latência de `query` (p50/p95/p99), `recall_at_k`, `sentinel_retrieval_failure_rate` | verificar se o acúmulo chega a afetar a recuperação |
+| Contexto | `points_count`, `system_cpu_pct`, `system_mem_used_pct`, `status`, `optimizer_status` | controlar fatores externos e interpretar o resto |
+
+### Estado interno por segmento (novo no v6)
+
+O endpoint `/telemetry?details_level=6` do Qdrant expõe, por segmento, o que a
+API de coleção não mostra — e o collector agora coleta:
+
+| Coluna | O que é |
+|---|---|
+| `deleted_vectors_total` | soma de `num_deleted_vectors`: vetores marcados como deletados **ainda presentes** nos segmentos |
+| `deleted_deferred_total` | pontos deletados com remoção adiada |
+| `total_optimized_points` | contador **cumulativo** de pontos processados pelo otimizador — mede o trabalho de manutenção que o churn impõe |
+| `plain_segments` / `indexed_segments` | segmentos sem índice HNSW vs. com índice |
+| `segment_ram_mb` / `segment_disk_mb` | uso reportado por segmento |
+
+Isso muda o estatuto do indicador principal: `deleted_vectors_total` permite
+**testar** a interpretação de `indexed_vector_excess` como resíduo, em vez de
+assumi-la. Se as duas séries se movem juntas, a leitura fica sustentada
+empiricamente; se divergem, a interpretação precisa ser revista — e isso é um
+resultado por si só.
+
+> O formato do `/telemetry` não é uma API estável documentada e pode mudar
+> entre versões do Qdrant. O parsing é defensivo: qualquer falha devolve campos
+> vazios em vez de derrubar a execução. Registre a versão do Qdrant junto dos
+> dados (os metadados de execução já fazem isso).
+
+Três ressalvas que devem acompanhar qualquer relato destes dados:
+
+1. **`indexed_vector_excess` = `indexed_vectors_count − points_count`** continua
+   sendo um indicador operacional de estado interno, **não** uma contagem de
+   tombstones — a API não expõe tombstones sob esse nome. O que mudou no v6 é
+   que agora existe `deleted_vectors_total` para confrontá-lo. Até que essa
+   comparação seja feita nos dados reais, a leitura do excess como "versões
+   antigas aguardando compactação" permanece interpretação.
+
+2. **`sentinel_retrieval_failure_rate` é um proxy comportamental**, não a
+   métrica estrutural de Xiao et al. Eles contam nós com in-degree zero no
+   grafo; aqui se mede se um artigo nunca tocado pelo churn deixa de se
+   auto-encontrar no top-1 de uma busca aproximada. Relacionado, não idêntico.
+
+3. **`qdrant_rss_mb` cresce também sem churn.** Nas execuções de 6h ele subiu
+   no controle, onde não há nenhuma escrita — reflete comportamento de processo
+   de longa duração (alocador), não o fenômeno específico. Use-o apenas como
+   indicador secundário, e sempre em comparação com C0/C1.
+
+---
+
+## 3. Instalação — Linux (Fedora, Podman)
+
+### 3.1 Qdrant isolado para o experimento
+
+Rodar o Qdrant do laboratório separado de qualquer outro Qdrant da máquina,
+em porta e storage próprios, evita que dados ou carga externos contaminem a
+medição:
+
+```bash
+mkdir -p ~/servicos/qdrant-aging/storage
+
+podman run -d \
+  --name qdrant-aging \
+  -p 127.0.0.1:6334:6333 \
+  -v ~/servicos/qdrant-aging/storage:/qdrant/storage:Z \
+  docker.io/qdrant/qdrant:v1.19.1
+
+curl -s http://127.0.0.1:6334/ | jq .
 ```
 
-## 2. Preparar o ambiente Python
+A resposta deve trazer `"version": "1.19.1"`.
 
-Requer Python 3.10+.
+> **Container rootless não sobe sozinho após reboot.** Se a máquina reiniciar,
+> rode `podman start qdrant-aging` antes de qualquer coisa — do contrário o
+> `ingest.py` falha com `Connection refused`. Para evitar isso numa campanha
+> longa, gere um serviço de usuário:
+> ```bash
+> podman generate systemd --name qdrant-aging --new --files
+> mkdir -p ~/.config/systemd/user && mv container-qdrant-aging.service ~/.config/systemd/user/
+> systemctl --user enable --now container-qdrant-aging.service
+> loginctl enable-linger "$USER"   # permite rodar sem sessão aberta
+> ```
 
-```powershell
-python -m venv venv
-.\venv\Scripts\activate
+### 3.2 Ambiente Python
+
+```bash
+cd ~/pesquisas/laboratorios/rag-aging-experiment
+python -m venv .venv-aging
+source .venv-aging/bin/activate
 pip install -r requirements.txt
 ```
 
-A primeira execução do `sentence-transformers` baixa o modelo do Hugging Face
-(precisa de internet nessa hora; depois fica em cache local).
+### 3.3 Variáveis de ambiente
 
-## 3. Colocar os PDFs reais
+O `config.py` lê host, porta e storage do ambiente — não é preciso editar
+código para alternar entre máquinas:
 
-Coloque seus PDFs em `data/pdfs/`. Se quiser gerar alguns sintéticos pra testar
-o encanamento antes de usar os reais:
-
-```powershell
-python make_synthetic_pdfs.py
+```bash
+export QDRANT_HOST=127.0.0.1
+export QDRANT_PORT=6334
+export QDRANT_STORAGE_DIR="$HOME/servicos/qdrant-aging/storage"
 ```
 
-## 4. Carga inicial do índice
+Coloque essas três linhas num `env-aging.sh` e faça `source env-aging.sh` em
+**cada terminal** usado no experimento.
 
-```powershell
-python ingest.py
+### 3.4 Evitar suspensão durante execuções longas
+
+```bash
+# desativa suspensão automática enquanto durar a campanha
+systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+# reverter depois:  systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target
 ```
 
-Isso cria a coleção `rag_aging_experiment` com os thresholds de indexação
-forçados (`indexing_threshold=1`, `full_scan_threshold=10` — ver `config.py`),
-extrai texto dos PDFs, faz o chunking e embute tudo.
+Se for rodar pelo terminal com risco de a sessão cair, use `tmux`:
 
-**Os artigos (não os chunks) são divididos em três grupos**, sorteados por
-`doc_id`:
-- **sentinela** (`config.SENTINEL_FRACTION`, default 10%) — indexados, nunca
-  tocados pelo churn.
-- **reservatório** (`config.RESERVOIR_FRACTION`, default 20%) — embutidos
-  agora, mas **não indexados ainda**; salvos em `config.RESERVOIR_FILE`
-  (`data/reservoir.pkl`). Entram no índice ao longo do experimento, conforme
-  o `workload.py` os admite durante o churn.
-- **ativos** (o restante) — indexados normalmente, sujeitos a serem removidos
-  e substituídos por artigos do reservatório.
-
-Isso é proposital: o churn troca **artigos reais completos**, não gera texto
-sintético — o corpus permanece semanticamente real a execução inteira. (No
-desenho anterior, que inseria texto sintético a cada ciclo, um artigo real
-tinha meia-vida de ~15 minutos sob churn agressivo — o corpus virava quase
-todo sintético em menos de 1h. Ver histórico do projeto se quiser o cálculo.)
-
-Ao final, confira no log: `indexed_vectors_count` deve ficar igual a
-`points_count` depois de alguns segundos (o otimizador roda em background —
-rode `python -c "from ingest import get_client; import config; print(get_client().get_collection(config.COLLECTION_NAME))"`
-de novo se quiser confirmar).
-
-## 5. Rodar o experimento (dois processos em paralelo)
-
-Abra dois terminais (dois PowerShell com o venv ativado):
-
-**Terminal 1 — gerador de carga (consultas + churn):**
-```powershell
-python workload.py --mode artificial --duration 3600   # 1h, ajuste como quiser
+```bash
+sudo dnf install -y tmux
+tmux new -s aging          # ctrl+b d para desanexar, tmux attach -t aging para voltar
 ```
-Três modos:
-- `control` — só consultas, zero churn. **Rode isso primeiro, como linha de
-  base** — sem essa referência não dá pra saber se a degradação observada nos
-  outros modos vem do churn ou de qualquer outro efeito de ficar rodando.
-- `artificial` — churn agressivo em ciclo fixo (pior caso). A cada ciclo, troca
-  `CHURN_DELETE_PER_CYCLE` artigo(s) ativo(s) por `CHURN_INSERT_PER_CYCLE`
-  artigo(s) do reservatório — o artigo removido volta pro reservatório
-  (nunca é descartado, pode voltar ao índice depois).
-- `natural` — mesma troca de artigos, mas a quantidade por ciclo varia ao
-  longo do tempo (proxy simples de workload shift).
 
-Cada consulta e cada operação de escrita (`delete`/`insert`) tem a latência
-cronometrada individualmente e gravada em `data/query_latency.csv`
-(timestamp, modo, ciclo, operação, latency_ms, success) — dá pra calcular
-p50/p95/p99 e throughput por janela depois, e comparar `control` vs.
-`artificial`/`natural` na mesma escala de tempo.
+---
 
-**Retomando após uma interrupção** (ex.: o PC desligar no meio de uma
-execução longa): pode simplesmente rodar `workload.py` de novo com a mesma
-duração restante, **sem** `ingest.py --recreate` — ele reconstrói o estado
-ativo/reservatório direto do Qdrant + do `reservoir.pkl` mais recente (que é
-regravado a cada ciclo, não só no ingest). Se detectar inconsistência (um
-artigo que o arquivo diz estar no reservatório mas já está ativo no Qdrant —
-sinal de retomada), avisa no log e corrige sozinho, sem duplicar conteúdo.
+## 4. Instalação — Windows
 
-**Terminal 2 — coletor de telemetria:**
+### 4.1 Qdrant nativo (sem Docker)
+
+1. Baixe `qdrant-x86_64-pc-windows-msvc.zip` de
+   `https://github.com/qdrant/qdrant/releases/tag/v1.19.1`
+2. Extraia em `C:\qdrant\`
+3. No PowerShell, dentro dessa pasta:
+   ```powershell
+   .\qdrant.exe
+   ```
+4. Em outro PowerShell, confirme:
+   ```powershell
+   Invoke-RestMethod http://127.0.0.1:6333/
+   ```
+   Use a porta **6333** (REST). A 6334 é gRPC e não responde a HTTP simples.
+
+Deixe esse terminal aberto durante todo o experimento. O storage fica em
+`C:\qdrant\storage`.
+
+### 4.2 Ambiente Python
+
 ```powershell
-python collector.py --duration 3600 --qdrant-storage-dir C:\qdrant\storage
+cd C:\Users\<usuario>\Documents\rag-aging-experiment
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 ```
-Ajuste `--qdrant-storage-dir` para a pasta de storage real do seu Qdrant (é
-onde ele guarda os dados — usada aqui só para medir uso de disco).
 
-Os scripts geram `data/metrics_timeseries.csv` (estado do índice, sistema,
-recall, auto-alcançabilidade) e `data/query_latency.csv` (latência por
-operação — `query`, `delete`, `insert` — com `query_id` fixo repetido em todo
-ciclo para as consultas, e `n_items` para o nº de chunks envolvidos em cada
-operação de escrita). Compare as séries do modo `control` contra
-`artificial`/`natural` na mesma janela de tempo para ver se há degradação
-progressiva — tanto na latência de consulta quanto na de update.
+Se o PowerShell bloquear a ativação:
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+```
 
-### Sobre o teste de auto-alcançabilidade (`sentinel_retrieval_failure_rate`)
+### 4.3 Variáveis de ambiente
 
-Baseado no artigo *"Enhancing HNSW Index for Real-Time Updates"* (Xiao et al.,
-arXiv:2407.07871), que documenta o **"unreachable points phenomenon"**: pontos
-existentes podem ficar estruturalmente presos no grafo HNSW como **dano
-colateral** de updates em pontos *vizinhos* — não precisam ser eles mesmos
-tocados pelo churn.
+```powershell
+$env:QDRANT_HOST = "127.0.0.1"
+$env:QDRANT_PORT = "6333"
+$env:QDRANT_STORAGE_DIR = "C:\qdrant\storage"
+```
 
-Pra isolar esse efeito, `ingest.py` marca uma fração dos documentos iniciais
-(`config.SENTINEL_FRACTION`, default 10%) como **sentinela** — nunca são
-escolhidos pro churn em `workload.py`. O `collector.py` testa periodicamente
-uma amostra de sentinelas buscando cada uma pelo **próprio vetor**: como a
-distância de um ponto a si mesmo é zero, ele deveria aparecer trivialmente no
-top-1.
+> Use sempre o IP literal `127.0.0.1`, nunca `localhost`. Em Windows, resolver
+> o nome pode tentar IPv6 antes de cair para IPv4, somando ~2 segundos fixos a
+> **toda** chamada de API — suficiente para mascarar completamente qualquer
+> sinal de latência. Isso foi diagnosticado numa execução real de 3h do v4.
 
-**Atenção metodológica**: essa é uma métrica **proxy comportamental**, não a
-métrica estrutural do Xiao et al. No paper deles, "unreachable" é definido
-diretamente no grafo (nó com in-degree zero em todas as camadas, verificado
-por acesso interno ao HNSW). Aqui não temos esse acesso — o Qdrant não expõe
-a estrutura do grafo. O que medimos é comportamental: a busca aproximada deixa
-de retornar o próprio ponto. É relacionado, mas não idêntico — trate como um
-proxy explícito na análise/artigo, não como "a mesma métrica do Xiao et al.".
+### 4.4 Evitar suspensão
 
-### Sobre o custo do mecanismo de update: primário vs. auxiliar
+`Configurações` → `Sistema` → `Energia` → suspender após: **Nunca**.
+Em notebook, também `Painel de Controle` → `Opções de Energia` → ao fechar a
+tampa: **Não fazer nada**. Convém pausar atualizações automáticas do Windows,
+que podem reiniciar a máquina sozinhas no meio de uma execução de 24h.
 
-`delete` e `insert` (em `query_latency.csv`) são as métricas **primárias** de
-custo de update — correspondem ao "update time" do Xiao et al. (No desenho
-anterior havia também um `scroll_candidates` auxiliar, pra descobrir quais IDs
-deletar; o churn por artigo eliminou essa etapa — o `workload.py` já sabe em
-memória quais artigos/pontos estão ativos, sem precisar perguntar ao Qdrant a
-cada ciclo.)
+> **Limitação conhecida no Windows:** numa execução de 6h, a varredura de disco
+> do collector colidiu com o otimizador do Qdrant renomeando arquivos de
+> segmento, gerando ~468 medições em `status=red` ("Failed to remove segment...
+> Acesso negado, os error 5") e inflando artificialmente o crescimento de
+> `storage_disk_mb` no trecho final. O v6 reduz a frequência dessa varredura
+> (`STORAGE_CHECK_EVERY_N_POLLS`), o que mitiga mas não elimina o risco.
+> **Para o experimento principal, prefira Linux** — não porque Linux "envelhece
+> menos", mas para eliminar o sistema de arquivos como variável de confusão.
 
-Se quiser um custo agregado por ciclo (`delete + insert`) ou contadores
-cumulativos de operações, isso é uma soma/cumsum trivial em cima do CSV já
-salvo (`df.groupby("cycle")["latency_ms"].sum()` no pandas) — não adicionamos
-isso como coluna nova de propósito, pra não inflar o CSV com derivações que
-são triviais na análise.
+---
 
-### Sobre alinhar `metrics_timeseries.csv` com `query_latency.csv`
+## 5. Corpus
 
-Os dois processos rodam em **relógios independentes**: `collector.py` faz
-polling a cada `COLLECTOR_POLL_INTERVAL_SECONDS` (default 5s), `workload.py`
-roda ciclos a cada `CYCLE_INTERVAL_SECONDS` (default 2s). Por isso
-`metrics_timeseries.csv` tem uma coluna `poll_idx` (numeração própria do
-collector), **não** uma coluna `cycle` — não haveria correspondência real com
-o `cycle` do `workload.py`, e criar essa coluna sugeriria um alinhamento que
-não existe de fato.
+Coloque os PDFs em `data/pdfs/`. O `ingest.py` particiona os **artigos** (não os
+chunks) em três grupos, com seed fixa (`PARTITION_RANDOM_SEED`), de modo que
+todos os cenários partam exatamente da mesma partição:
 
-A chave de junção correta entre os dois CSVs é `timestamp` (ambos gravam
-`time.time()`), por proximidade — em pandas:
+- **sentinela** (`SENTINEL_FRACTION`, 10%) — indexados, nunca tocados pelo churn
+- **reservatório** (`RESERVOIR_FRACTION`, 20%) — embutidos mas fora do índice
+  inicial; entram e saem durante o churn
+- **ativos** (restante) — indexados, sujeitos a substituição
+
+O churn troca **artigos reais completos** entre índice e reservatório, em ciclo
+fechado (o que sai volta e pode ser readmitido). O corpus permanece semântico
+do começo ao fim da execução.
+
+> O reservatório precisa comportar o **maior lote** do cenário. Com o padrão de
+> rajada default (máximo 4 artigos) e 246 artigos no corpus, o reservatório tem
+> ~49 — folga suficiente. Se for menor, o workload avisa e contabiliza os lotes
+> truncados, porque truncamento silencioso reintroduziria o confundidor de
+> volume entre C2 e C3.
+
+Para validar a mecânica sem corpus real: `python make_synthetic_pdfs.py`.
+
+---
+
+## 6. Conjunto de consultas
+
+`data/queries.json` traz consultas reais do domínio do corpus (software aging,
+rejuvenation, concept drift), em inglês. O **mesmo arquivo** alimenta o
+workload (série de latência) e o collector (recall@k).
+
+No v5, ambos geravam texto sintético aleatório — vocabulário de 13 palavras em
+português — contra um corpus de artigos científicos em inglês. Um embedding de
+texto aleatório cai numa região arbitrária do espaço vetorial e o top-k
+devolvido é praticamente insensível ao estado do índice, o que ajuda a explicar
+o `recall_at_k` saturado em 1,0 por horas seguidas. Se você trocar o corpus de
+domínio, **troque também este arquivo**.
+
+---
+
+## 7. Protocolo de execução
+
+Para cada cenário, nesta ordem, sem reboot entre eles:
+
+```text
+RESET (ingest --recreate) → VALIDAÇÃO → COLLECTOR + WORKLOAD → ENCERRAMENTO
+```
+
+Regra fixa: **nunca** rodar `ingest.py --recreate` durante uma execução.
+
+### Linux — exemplo completo de um cenário
+
+```bash
+source env-aging.sh
+source .venv-aging/bin/activate
+
+# 1) reset
+python ingest.py --recreate
+
+# 2) validação — espera o índice ficar green e indexed == points
+python validate.py
+
+# 3) terminal A: collector
+python collector.py \
+  --scenario c2_steady_churn \
+  --duration 86400 \
+  --out data/metrics_c2_24h.csv
+
+# 4) terminal B: workload
+python workload.py \
+  --scenario c2_steady_churn \
+  --duration 86400 \
+  --latency-out data/query_latency_c2_24h.csv
+```
+
+### Windows — mesmo cenário
+
+```powershell
+python ingest.py --recreate
+python validate.py
+
+# terminal A
+python collector.py --scenario c2_steady_churn --duration 86400 --out data\metrics_c2_24h.csv
+
+# terminal B
+python workload.py --scenario c2_steady_churn --duration 86400 --latency-out data\query_latency_c2_24h.csv
+```
+
+Repita para `c0_idle`, `c1_stable` e `c3_bursty_churn`. `86400` = 24h;
+`21600` = 6h; `1800` = 30 min (piloto).
+
+> **Duração e período da rajada:** para que C2 e C3 tenham volume de churn
+> exatamente igual, a duração deve cobrir um número inteiro de períodos do
+> padrão (10 ciclos × `CYCLE_INTERVAL_SECONDS` = 20s). Em execuções longas a
+> diferença residual é desprezível (<0,01% em 24h), mas o número real de
+> artigos churnados fica registrado nos metadados de cada execução.
+
+### Retomada após interrupção
+
+Se a execução cair (queda de energia, reboot), **não** rode `ingest --recreate`
+— isso descartaria o churn já acumulado. Basta reexecutar `workload.py` e
+`collector.py` com a duração restante. O workload reconstrói o estado
+ativo/reservatório a partir do Qdrant e do `reservoir.pkl` (regravado a cada
+ciclo), detecta inconsistências de uma retomada e corrige sozinho.
+
+---
+
+## 8. Saídas
+
+```text
+data/metrics_<cenário>.csv        # série temporal do collector
+data/query_latency_<cenário>.csv  # uma linha por operação do workload
+data/run_metadata/*.json          # ambiente, versões, parâmetros e seeds de cada execução
+```
+
+Os metadados são gravados por processo (workload e collector) no início e
+completados no fim com duração real, ciclos executados e lotes truncados.
+Registram versão do Qdrant, SO, CPU/RAM, versões de biblioteca e todos os
+parâmetros do experimento — é o que sustenta a reprodutibilidade dos resultados.
+
+### Alinhamento entre os dois CSVs
+
+Os processos rodam em relógios independentes, então `metrics_*.csv` tem
+`poll_idx` (contagem própria do collector) e **não** um `cycle`. A junção
+correta é por timestamp:
+
 ```python
 import pandas as pd
-metrics = pd.read_csv("data/metrics_timeseries.csv").sort_values("timestamp")
-latency = pd.read_csv("data/query_latency.csv").sort_values("timestamp")
-aligned = pd.merge_asof(metrics, latency, on="timestamp", direction="nearest")
+m = pd.read_csv("data/metrics_c2_24h.csv").sort_values("timestamp")
+q = pd.read_csv("data/query_latency_c2_24h.csv").sort_values("timestamp")
+aligned = pd.merge_asof(m, q, on="timestamp", direction="nearest")
 ```
 
+---
 
+## 9. Critério de decisão
 
-## 6. Ajustar a escala e os "diais" do experimento
+Não basta um indicador se mover. O critério proposto para este estudo (é um
+critério operacional definido aqui, não uma definição universal de aging):
 
-Tudo centralizado em `config.py`:
-- `CHURN_INSERT_PER_CYCLE` / `CHURN_DELETE_PER_CYCLE` / `CYCLE_INTERVAL_SECONDS`
-  — intensidade e ritmo do churn. **Atenção**: agora contam DOCUMENTOS
-  (artigos) por ciclo, não chunks — cada artigo tem em média ~20-30 chunks,
-  então mesmo `1` já é um volume substancial. Ajuste pra baixo (não dá, mínimo
-  é 1/ciclo) ou aumente `CYCLE_INTERVAL_SECONDS` se quiser ciclos mais espaçados.
-- `RESERVOIR_FRACTION` — fração dos artigos não-sentinela mantida fora do
-  índice inicial, disponível pro churn admitir ao longo do experimento. Não
-  precisa ser grande: o reservatório roda em ciclo fechado (o que sai do índice
-  volta pra ele), então mesmo 15-20% já sustenta um experimento de 24h inteiro
-  sem esgotar.
-- `OPTIMIZER_DELETED_THRESHOLD` / `OPTIMIZER_VACUUM_MIN_VECTOR_NUMBER` — política
-  de "limpeza"/rejuvenescimento. Aumentar esses valores atrasa a limpeza e deve
-  acentuar o acúmulo de segmentos/pontos deletados — é a variável independente
-  natural para comparar "com" vs. "sem" rejuvenescimento no mesmo experimento.
-- `RECALL_CHECK_EVERY_N_POLLS` / `RECALL_K` — frequência e profundidade da
-  checagem de recall (ela roda buscas extras, então não convém fazer a cada poll
-  se a coleção for grande).
-- `SENTINEL_FRACTION` / `SENTINEL_CHECK_EVERY_N_POLLS` /
-  `SENTINEL_CHECK_SAMPLE_SIZE` — tamanho da população de sentinelas e
-  frequência/amostra do teste de auto-alcançabilidade.
+- **A — aging observável:** ≥2 indicadores primários com tendência
+  significativa na direção de degradação, ausente em C0/C1, sustentada na
+  segunda metade da execução, **e** com efeito em pelo menos um indicador
+  secundário (latência de consulta ou recall).
+- **B — aging interno sem impacto externo:** mesma condição nos primários, sem
+  efeito nos secundários. Resultado positivo e interessante por si só, não nulo.
+- **C — sem aging observável:** nenhum primário com tendência significativa.
+  Também é resultado válido — especialmente se o volume de churn alcançado for
+  alto em relação ao corpus, o que permitiria discutir a diferença entre o
+  comportamento do `hnswlib` (Xiao et al.) e o de um banco de produção.
 
-## Observação sobre a validação feita aqui
+Sugestão de análise: Mann-Kendall para tendência monotônica, regressão com erro
+robusto a autocorrelação para magnitude, e comparação de inclinações contra
+C0/C1 — sempre reportando a diferença **em relação ao controle**, nunca o valor
+absoluto isolado.
 
-Testei o pipeline inteiro (criação de coleção, partição sentinela/reservatório/
-ativos, ingest, churn por artigo, retomada após interrupção simulada,
-telemetria e recall) rodando de verdade contra um Qdrant local, com 12 PDFs
-sintéticos e um embedder mock (determinístico, sem baixar nada — só pra
-validar a mecânica, sem significado semântico). Coisas que vale saber, já
-corrigidas no código:
+---
 
-1. `full_scan_threshold` tem mínimo de `10` na API — `0` é rejeitado.
-2. `indexing_threshold=0` **não** significa "sempre indexa" — na prática o
-   Qdrant trata isso como desligado e o HNSW nunca é construído. O valor que
-   realmente força indexação imediata é `1`. Isso não está claro na
-   documentação e eu só descobri testando.
-3. Reiniciar `workload.py` sem `ingest.py --recreate` (retomada após queda)
-   costumava dessincronizar o reservatório do estado real do Qdrant, causando
-   reinserção duplicada de conteúdo. Corrigido: `workload.py` persiste o
-   reservatório a cada ciclo (`data/reservoir.pkl`) e, ao carregar o estado,
-   detecta e remove qualquer artigo que já esteja ativo mas ainda apareça
-   como "reservatório" no arquivo salvo.
+## 10. Parâmetros ajustáveis (`config.py`)
+
+| Parâmetro | Efeito |
+|---|---|
+| `CHURN_DOCS_PER_CYCLE` | k de C2 e média-alvo de C3 (unidade: **artigos**, não chunks) |
+| `CHURN_BURST_PATTERN` | forma da rajada de C3; a média **deve** ser igual a k |
+| `CYCLE_INTERVAL_SECONDS` | ritmo dos ciclos |
+| `RESERVOIR_FRACTION` | tamanho do reservatório; precisa comportar o maior lote |
+| `SENTINEL_FRACTION` | população do teste de auto-alcançabilidade |
+| `OPTIMIZER_DELETED_THRESHOLD`, `OPTIMIZER_VACUUM_MIN_VECTOR_NUMBER` | política de limpeza — variável independente natural para uma futura condição de rejuvenescimento |
+| `RECALL_QUERY_COUNT`, `RECALL_K` | profundidade da checagem de recall |
+| `PARTITION_RANDOM_SEED` | fixa a partição sentinela/reservatório/ativos entre cenários |
+| `CHURN_RANDOM_SEED` | fixa as escolhas de churn; varie entre réplicas |
+
+### Réplicas e generalização
+
+Manter a partição fixa (`PARTITION_RANDOM_SEED`) isola o churn como única
+diferença **dentro** de um bloco de cenários — isso fortalece a comparação
+C0/C1/C2/C3. Não substitui replicação: para falar de generalidade, repita o
+bloco inteiro com outra seed (e, se possível, outro corpus ou outros parâmetros
+de HNSW) e verifique se o padrão se repete. Xiao et al. fazem isso repetindo o
+mesmo protocolo em quatro datasets, não variando parâmetros dentro de um
+experimento.
+
+---
+
+## 11. Armadilhas já diagnosticadas neste pipeline
+
+| Sintoma | Causa | Situação |
+|---|---|---|
+| Toda operação leva ~2s, igual em todos os cenários | `localhost` resolvendo IPv6 antes de IPv4 no Windows | corrigido — `QDRANT_HOST=127.0.0.1` |
+| `indexing_threshold=0` e o HNSW nunca é construído | Qdrant trata 0 como "desligado", não como "sempre indexa" | corrigido — valor mínimo real é 1 |
+| `full_scan_threshold=0` rejeitado pela API | mínimo aceito é 10 | corrigido |
+| `TypeError: TextEncodeInput...` no meio do ingest | PDFs LaTeX com fonte sem mapeamento Unicode completo | corrigido — `sanitize_text()` + isolamento por chunk |
+| `ReadTimeout` derrubando execução longa | timeout de cliente baixo, sem retry | corrigido — `resilience.py` + timeout 30s + coluna `success` |
+| `FileNotFoundError` na varredura de disco | corrida com o otimizador criando/apagando temporários | corrigido |
+| `status=red`, "Acesso negado (os error 5)" | varredura de disco colidindo com rename de segmento no Windows | mitigado — varredura menos frequente; preferir Linux |
+| C2 e C3 com volumes de churn diferentes | fator multiplicativo do antigo `natural` | corrigido — média do padrão validada contra k |
+| `recall_at_k` saturado em 1,0 | consultas sintéticas sem relação com o corpus | corrigido — `data/queries.json` com consultas de domínio |
+| Corpus real diluído por texto sintético em minutos | churn inseria `random_text()` | corrigido no v5 — churn troca artigos reais via reservatório |
