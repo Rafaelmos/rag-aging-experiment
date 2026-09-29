@@ -50,6 +50,11 @@ EMPTY = {
     "container_mem_mb": None,
     "container_mem_anon_mb": None,
     "container_mem_file_mb": None,
+    "container_mem_kernel_mb": None,
+    "container_slab_reclaimable_mb": None,
+    "container_slab_unreclaimable_mb": None,
+    "container_sock_mb": None,
+    "container_pagetables_mb": None,
     "container_cpu_s": None,
     "container_io_read_mb": None,
     "container_io_write_mb": None,
@@ -133,6 +138,19 @@ def _collect_v2(d):
         out["container_mem_anon_mb"] = round(st["anon"] / 1e6, 3)
     if "file" in st:
         out["container_mem_file_mb"] = round(st["file"] / 1e6, 3)
+    # Memória de kernel cobrada ao container. Na campanha de 24h foi o sinal
+    # de envelhecimento mais limpo (tau=+1,00 em C2 e C3, plana nos controles),
+    # mas só a tínhamos como resíduo total - anon - file. A decomposição abaixo
+    # separa o que o kernel pode devolver sob pressão (slab_reclaimable:
+    # dentries/inodes) do que não pode (slab_unreclaimable) — a diferença entre
+    # "cache acumulado" e "vazamento".
+    for key, col in [("kernel", "container_mem_kernel_mb"),
+                     ("slab_reclaimable", "container_slab_reclaimable_mb"),
+                     ("slab_unreclaimable", "container_slab_unreclaimable_mb"),
+                     ("sock", "container_sock_mb"),
+                     ("pagetables", "container_pagetables_mb")]:
+        if key in st:
+            out[col] = round(st[key] / 1e6, 3)
 
     cpu = _kv(_read(os.path.join(d, "cpu.stat")))
     if "usage_usec" in cpu:
