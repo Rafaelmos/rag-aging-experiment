@@ -11,12 +11,20 @@ Quatro frentes, coletadas juntas a cada rodada:
     `indexed_vector_excess = indexed_vectors_count - points_count` é gravado
     como coluna própria porque foi o sinal mais limpo das execuções de 6h
     (zero e constante sem churn; crescente e persistente sob churn).
-    IMPORTANTE: é um INDICADOR OPERACIONAL DE ESTADO INTERNO, não uma contagem
-    de tombstones. A API do Qdrant não expõe tombstones; o que se observa é que
-    o serviço reporta mais vetores indexados do que pontos vivos. A leitura de
-    que o excedente corresponde a versões antigas aguardando compactação é
-    plausível (e compatível com o padrão de subida gradual + quedas abruptas
-    quando o otimizador passa), mas é interpretação, não medição direta.
+
+    VALIDADO EMPIRICAMENTE (smoke test de 2026-09-19, C2, 54 polls): o excess
+    foi comparado poll a poll com `num_deleted_vectors` somado por segmento,
+    lido do /telemetry. Pearson r = 0,9976; valores IDÊNTICOS em 38 dos 54
+    polls (70%); ajuste sem intercepto deleted = 1,0149 x excess. As diferenças
+    residuais (mediana 0, máximo +53, quase sempre positivas) são defasagem de
+    amostragem: get_collection e /telemetry são chamadas HTTP separadas e o
+    churn continua entre elas — ~28 vetores por ciclo de 2s, que é exatamente
+    a ordem de grandeza observada.
+
+    Ou seja: o excess NÃO é apenas um indicador operacional plausível, é a
+    contagem de vetores deletados ainda residentes nos segmentos. E, como é
+    derivado da API PÚBLICA, dá o mesmo sinal sem depender do /telemetry, que
+    não é uma API estável entre versões do Qdrant.
 
   - qualidade da recuperação: recall@k comparando busca exata (exact=True) com
     aproximada (HNSW), usando o próprio Qdrant como ground truth.
@@ -60,6 +68,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import SearchParams, Filter, FieldCondition, MatchValue
 
 import config
+import container_stats
 import qdrant_telemetry
 import run_metadata
 import scenarios
@@ -100,28 +109,46 @@ def find_qdrant_process():
     return None
 
 
-def measure_recall(client, recall_queries, k=config.RECALL_K):
-    """recall@k = sobreposição média entre top-k exato e top-k aproximado.
+EF_LADDER = sorted(set(config.RECALL_EF_LADDER) | {config.SEARCH_HNSW_EF})
+RECALL_EF_FIELDS = [f"recall_ef_{ef}" for ef in EF_LADDER]
 
-    Usa o conjunto fixo de consultas de domínio (mesmo arquivo do workload),
-    não texto aleatório — ver nota no topo do módulo.
+
+def measure_recall(client, recall_queries, k=config.RECALL_K):
+    """recall@k por ponto de operação: {ef: sobreposição média exato vs. aproximado}.
+
+    A busca exata é feita UMA vez por consulta e serve de ground truth para
+    todos os ef — além de economizar chamadas, garante que os ef sejam
+    comparados contra exatamente o mesmo conjunto verdadeiro.
+
+    POR QUE VÁRIOS ef: com ef muito maior que k a busca varre grafo suficiente
+    para achar os vizinhos certos mesmo com o índice degradado, e o recall fica
+    saturado em 1,0 (observado no smoke test). Medir ao longo de uma escada de
+    ef mostra se a degradação existe e em que ponto de operação ela aparece,
+    em vez de depender de um ef escolhido a posteriori.
     """
-    recalls = []
+    sums = {ef: 0.0 for ef in EF_LADDER}
+    counts = {ef: 0 for ef in EF_LADDER}
     for q in recall_queries:
         try:
             exact = retry_call(client.query_points, config.COLLECTION_NAME, query=q["vector"],
                                limit=k, search_params=SearchParams(exact=True),
                                label="recall.exact").points
-            approx = retry_call(client.query_points, config.COLLECTION_NAME, query=q["vector"],
-                                limit=k, search_params=SearchParams(exact=False),
-                                label="recall.approx").points
         except CallFailed:
             continue
         exact_ids = {p.id for p in exact}
-        approx_ids = {p.id for p in approx}
-        if exact_ids:
-            recalls.append(len(exact_ids & approx_ids) / len(exact_ids))
-    return sum(recalls) / len(recalls) if recalls else None
+        if not exact_ids:
+            continue
+        for ef in EF_LADDER:
+            try:
+                approx = retry_call(
+                    client.query_points, config.COLLECTION_NAME, query=q["vector"],
+                    limit=k, search_params=SearchParams(exact=False, hnsw_ef=ef),
+                    label=f"recall.approx.ef{ef}").points
+            except CallFailed:
+                continue
+            sums[ef] += len(exact_ids & {p.id for p in approx}) / len(exact_ids)
+            counts[ef] += 1
+    return {ef: (sums[ef] / counts[ef] if counts[ef] else None) for ef in EF_LADDER}
 
 
 def load_sentinels(client):
@@ -155,7 +182,9 @@ def measure_sentinel_retrieval_failure(client, sentinels, rng,
     for pid, vec in sample:
         try:
             result = retry_call(client.query_points, config.COLLECTION_NAME, query=vec,
-                                limit=1, search_params=SearchParams(exact=False),
+                                limit=1,
+                                search_params=SearchParams(exact=False,
+                                                           hnsw_ef=config.SEARCH_HNSW_EF),
                                 label="sentinel_check").points
         except CallFailed:
             continue
@@ -169,11 +198,14 @@ FIELDNAMES = (["timestamp", "poll_idx", "scenario", "points_count", "indexed_vec
                "indexed_vector_excess", "segments_count", "status", "optimizer_status",
                "qdrant_rss_mb", "storage_disk_mb", "system_cpu_pct", "system_mem_used_pct",
                "recall_at_k", "sentinel_retrieval_failure_rate", "sentinel_sample_size"]
-              + qdrant_telemetry.FIELDS)
+              + RECALL_EF_FIELDS
+              + qdrant_telemetry.FIELDS
+              + container_stats.FIELDS)
 
 
 def poll_once(client, scenario, recall_queries, storage_dir, do_recall, sentinels,
-              do_sentinel_check, do_storage_check, last_storage_mb, poll_idx, rng):
+              do_sentinel_check, do_storage_check, last_storage_mb, poll_idx, rng,
+              telemetry_state=None):
     try:
         info = retry_call(client.get_collection, config.COLLECTION_NAME, label="get_collection")
     except CallFailed:
@@ -208,16 +240,30 @@ def poll_once(client, scenario, recall_queries, storage_dir, do_recall, sentinel
         "storage_disk_mb": storage_mb,
         "system_cpu_pct": psutil.cpu_percent(interval=0.5),
         "system_mem_used_pct": psutil.virtual_memory().percent,
-        "recall_at_k": measure_recall(client, recall_queries) if do_recall else None,
         "sentinel_retrieval_failure_rate": failure_rate,
         "sentinel_sample_size": sample_n,
     }
+
+    # recall_at_k permanece como a coluna principal e vale no ponto de operação
+    # do workload (SEARCH_HNSW_EF); as colunas recall_ef_<N> dão a escada.
+    recall_by_ef = measure_recall(client, recall_queries) if do_recall else {}
+    row["recall_at_k"] = recall_by_ef.get(config.SEARCH_HNSW_EF)
+    for ef in EF_LADDER:
+        row[f"recall_ef_{ef}"] = recall_by_ef.get(ef)
     # Estado interno por segmento (num_deleted_vectors, total_optimized_points,
     # segmentos plain vs indexed). É a medição que permite TESTAR a leitura de
     # indexed_vector_excess como resíduo, em vez de assumi-la — ver
     # qdrant_telemetry.py. Falha em silêncio (campos vazios) se o formato do
     # endpoint mudar numa versão futura do Qdrant.
-    row.update(qdrant_telemetry.fetch())
+    row.update(qdrant_telemetry.fetch(state=telemetry_state))
+
+    # Consumo real do container via cgroup. Necessário porque o Qdrant usa
+    # mmap para payloads: o RSS do processo não capta bem o page cache dos
+    # arquivos mapeados, e o cgroup separa memória anônima de cache. Também
+    # dá CPU e I/O DO QDRANT, separados do cliente — que system_cpu_pct não
+    # consegue separar. Mesma fonte do `podman stats`, sem o custo de criar
+    # um processo filho a cada poll.
+    row.update(container_stats.fetch(qproc.pid if qproc else None))
     return row, storage_mb
 
 
@@ -235,12 +281,12 @@ def run(scenario: str, duration_seconds: float, use_mock: bool, storage_dir: str
 
     sentinels = load_sentinels(client)
     if not sentinels:
-        print("[collector] AVISO: nenhuma sentinela encontrada (rode ingest.py com "
-              "SENTINEL_FRACTION > 0) — sentinel_retrieval_failure_rate ficará vazio.")
+        print("[collector] WARNING: no sentinels found (run ingest.py with "
+              "SENTINEL_FRACTION > 0) - sentinel_retrieval_failure_rate will be empty.")
     else:
-        print(f"[collector] {len(sentinels)} sentinelas carregadas (proxy de unreachable points).")
-    print(f"[collector] cenário: {scenario} | {len(recall_queries)} consultas de domínio para recall")
-    print(f"[collector] storage monitorado: {storage_dir} | metadados: {meta_path}")
+        print(f"[collector] {len(sentinels)} sentinels loaded (proxy for unreachable points).")
+    print(f"[collector] scenario: {scenario} | {len(recall_queries)} domain queries for recall")
+    print(f"[collector] storage monitored: {storage_dir} | metadata: {meta_path}")
 
     write_header = not os.path.exists(out_csv)
     with open(out_csv, "a", newline="") as f:
@@ -251,6 +297,10 @@ def run(scenario: str, duration_seconds: float, use_mock: bool, storage_dir: str
         start = time.time()
         poll_idx = 0
         last_storage_mb = None
+        # Guarda o timestamp do último evento do otimizador visto, para que
+        # cada poll conte quantos vacuum/indexing ocorreram NA JANELA, em vez
+        # de só reportar contadores cumulativos.
+        telemetry_state = qdrant_telemetry.new_state()
         try:
             while time.time() - start < duration_seconds:
                 do_recall = (poll_idx % config.RECALL_CHECK_EVERY_N_POLLS == 0)
@@ -258,18 +308,21 @@ def run(scenario: str, duration_seconds: float, use_mock: bool, storage_dir: str
                 do_storage = (poll_idx % config.STORAGE_CHECK_EVERY_N_POLLS == 0)
                 row, last_storage_mb = poll_once(
                     client, scenario, recall_queries, storage_dir, do_recall, sentinels,
-                    do_sentinel, do_storage, last_storage_mb, poll_idx, rng)
+                    do_sentinel, do_storage, last_storage_mb, poll_idx, rng,
+                    telemetry_state=telemetry_state)
                 writer.writerow(row)
                 f.flush()
                 print(f"[collector] poll {poll_idx}: points={row['points_count']} "
                       f"excess={row['indexed_vector_excess']} seg={row['segments_count']} "
-                      f"status={row['status']} recall={row['recall_at_k']}")
+                      f"status={row['status']} recall={row['recall_at_k']} "
+                      f"vacuum={row['opt_new_vacuum']} "
+                      f"opt_fail={row['opt_fail_ratio']}")
                 poll_idx += 1
                 time.sleep(config.COLLECTOR_POLL_INTERVAL_SECONDS)
         finally:
             run_metadata.finalize(meta_path, polls_executed=poll_idx,
                                   actual_duration_seconds=round(time.time() - start, 1))
-    print(f"[collector] finalizado: {poll_idx} polls.")
+    print(f"[collector] finished: {poll_idx} polls.")
 
 
 if __name__ == "__main__":

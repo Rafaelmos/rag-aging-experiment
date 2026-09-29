@@ -40,7 +40,8 @@ import uuid
 from collections import defaultdict
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
+from qdrant_client.models import (PointStruct, Filter, FieldCondition, MatchValue,
+                                  SearchParams)
 
 import config
 import run_metadata
@@ -82,8 +83,14 @@ def run_queries(client, fixed_queries, latency_writer, scenario: str, cycle_idx:
     for q in fixed_queries:
         t0 = time.perf_counter()
         try:
+            # ef explícito: sem ele o Qdrant usa um ef muito maior que k, que
+            # mascara dano no grafo e não corresponde a um ponto de operação
+            # realista de produção. Mesmo valor usado pelo recall_at_k.
             retry_call(client.query_points, config.COLLECTION_NAME, query=q["vector"],
-                       limit=k, label=f"query[{q['query_id']}]")
+                       limit=k,
+                       search_params=SearchParams(exact=False,
+                                                  hnsw_ef=config.SEARCH_HNSW_EF),
+                       label=f"query[{q['query_id']}]")
             latency_ms = (time.perf_counter() - t0) * 1000
             _log_latency(latency_writer, scenario, cycle_idx, "query", latency_ms,
                          query_id=q["query_id"])
@@ -129,9 +136,9 @@ def load_state(client):
     # verdade, então removemos do reservatório o que já está ativo.
     dup = set(reservoir) & set(active)
     if dup:
-        print(f"[workload] AVISO: {len(dup)} artigo(s) apareciam tanto no reservatório salvo "
-              f"quanto já ativos no Qdrant (provável retomada após interrupção) — "
-              f"removendo do reservatório para não duplicar.")
+        print(f"[workload] WARNING: {len(dup)} article(s) appeared both in the saved reservoir "
+              f"and already active in Qdrant (likely a resume after interruption) - "
+              f"removing them from the reservoir to avoid duplication.")
         for doc_id in dup:
             del reservoir[doc_id]
 
@@ -174,9 +181,9 @@ def churn_cycle(state, client, policy, cycle_idx: int, latency_writer, rng):
     # apareça no log e nos metadados, em vez de passar despercebido.
     truncated = max(0, n_docs - len(to_admit)) + max(0, n_docs - len(to_evict))
     if truncated:
-        print(f"[workload] AVISO ciclo {cycle_idx}: lote truncado "
-              f"(pedidos {n_docs} doc(s), disponíveis {len(to_admit)} no reservatório / "
-              f"{len(to_evict)} ativos). Volume de churn abaixo do planejado.")
+        print(f"[workload] WARNING cycle {cycle_idx}: batch truncated "
+              f"(requested {n_docs} doc(s), available {len(to_admit)} in reservoir / "
+              f"{len(to_evict)} active). Churn volume below plan.")
 
     # --- delete: remove artigos inteiros do índice; voltam ao reservatório ---
     point_ids_to_delete = [c["point_id"] for doc_id in to_evict for c in state["active"][doc_id]]
@@ -241,27 +248,27 @@ def run(scenario: str, duration_seconds: float, use_mock: bool, latency_csv: str
         extra={"latency_csv": latency_csv, "use_mock": use_mock}))
 
     print(f"[workload] {policy.describe()}")
-    print(f"[workload] duração: {duration_seconds}s | metadados: {meta_path}")
+    print(f"[workload] duration: {duration_seconds}s | metadata: {meta_path}")
 
     fixed_queries = []
     state = {"active": {}, "reservoir": {}}
     if policy.does_queries:
         embedder = get_embedder(use_mock=use_mock)
         fixed_queries = build_query_set(embedder, config.QUERY_BATCH_SIZE)
-        print(f"[workload] {len(fixed_queries)} consultas fixas de domínio carregadas")
+        print(f"[workload] {len(fixed_queries)} fixed domain queries loaded")
     if policy.does_churn:
         state = load_state(client)
-        print(f"[workload] estado inicial: {len(state['active'])} artigos ativos, "
-              f"{len(state['reservoir'])} no reservatório")
+        print(f"[workload] initial state: {len(state['active'])} active articles, "
+              f"{len(state['reservoir'])} in reservoir")
         # O reservatório precisa comportar o maior lote do cenário; senão as
         # rajadas de C3 são truncadas e o volume total deixa de bater com C2.
         max_batch = (max(config.CHURN_BURST_PATTERN) if policy.scenario == scenarios.C3_BURSTY
                      else config.CHURN_DOCS_PER_CYCLE)
         if len(state["reservoir"]) < max_batch:
-            print(f"[workload] AVISO: reservatório tem {len(state['reservoir'])} artigo(s), "
-                  f"mas o maior lote deste cenário é {max_batch}. Lotes serão truncados e o "
-                  f"volume total de churn ficará abaixo do planejado — aumente "
-                  f"RESERVOIR_FRACTION ou use um corpus maior antes de uma execução válida.")
+            print(f"[workload] WARNING: reservoir holds {len(state['reservoir'])} article(s), "
+                  f"but the largest batch in this scenario is {max_batch}. Batches will be "
+                  f"truncated and total churn volume will fall below plan - increase "
+                  f"RESERVOIR_FRACTION or use a larger corpus before a valid run.")
 
     lat_file, lat_writer = _init_latency_csv(latency_csv)
     start = time.time()
@@ -281,11 +288,11 @@ def run(scenario: str, duration_seconds: float, use_mock: bool, latency_csv: str
                 total_docs_churned += stats["docs_inserted"]
                 total_docs_planned += stats["docs_planned"]
                 total_truncated += stats["truncated"]
-                print(f"[workload] ciclo {cycle_idx}: +{stats['docs_inserted']} artigo(s) "
-                      f"({stats['inserted']} chunks) -{stats['docs_deleted']} artigo(s) "
+                print(f"[workload] cycle {cycle_idx}: +{stats['docs_inserted']} article(s) "
+                      f"({stats['inserted']} chunks) -{stats['docs_deleted']} article(s) "
                       f"({stats['deleted']} chunks)")
             elif policy.does_queries:
-                print(f"[workload] ciclo {cycle_idx}: {len(fixed_queries)} consultas, sem churn")
+                print(f"[workload] cycle {cycle_idx}: {len(fixed_queries)} queries, no churn")
             cycle_idx += 1
             time.sleep(config.CYCLE_INTERVAL_SECONDS)
     finally:
@@ -296,15 +303,16 @@ def run(scenario: str, duration_seconds: float, use_mock: bool, latency_csv: str
                               truncated_batches=total_truncated,
                               actual_duration_seconds=round(time.time() - start, 1))
 
-    print(f"[workload] finalizado: {cycle_idx} ciclos, {total_docs_churned} artigo(s) churnados"
-          f"{f' (planejados: {total_docs_planned})' if policy.does_churn else ''}.")
+    print(f"[workload] finished: {cycle_idx} cycles, {total_docs_churned} article(s) churned"
+          f"{f' (planned: {total_docs_planned})' if policy.does_churn else ''}.")
     if total_truncated:
-        print(f"[workload] ATENÇÃO: {total_truncated} lote(s) truncado(s) por reservatório "
-              f"insuficiente — o volume de churn não bate com o planejado, o que compromete "
-              f"a comparação C2 vs C3. Revise RESERVOIR_FRACTION antes de usar estes dados.")
+        print(f"[workload] WARNING: {total_truncated} batch(es) truncated due to an "
+              f"insufficient reservoir - churn volume does not match the plan, which "
+              f"compromises the C2 vs C3 comparison. Review RESERVOIR_FRACTION before "
+              f"using this data.")
     if policy.does_churn:
-        print(f"[workload] estado final: {len(state['active'])} artigos ativos, "
-              f"{len(state['reservoir'])} no reservatório.")
+        print(f"[workload] final state: {len(state['active'])} active articles, "
+              f"{len(state['reservoir'])} in reservoir.")
 
 
 if __name__ == "__main__":

@@ -57,9 +57,9 @@ def create_collection(client: QdrantClient, recreate: bool = False):
                 vacuum_min_vector_number=config.OPTIMIZER_VACUUM_MIN_VECTOR_NUMBER,
             ),
         )
-        print(f"[ingest] coleção '{config.COLLECTION_NAME}' criada com HNSW forçado.")
+        print(f"[ingest] collection '{config.COLLECTION_NAME}' created with forced HNSW settings.")
     else:
-        print(f"[ingest] coleção '{config.COLLECTION_NAME}' já existia, reaproveitando.")
+        print(f"[ingest] collection '{config.COLLECTION_NAME}' already existed; reusing it.")
 
 
 def _embed_all(records, embedder, batch_size=64):
@@ -69,6 +69,12 @@ def _embed_all(records, embedder, batch_size=64):
     (doc_id, chunk_id) -> vetor."""
     vectors = {}
     n_skipped = 0
+    # ~20 linhas de progresso com ETA, em vez de uma por lote (que dava 110
+    # linhas por ingest e, em 4 cenários de 24h, vira ruído no log).
+    n_total = len(records)
+    step_records = max(batch_size, (n_total // 20 // batch_size + 1) * batch_size)
+    t0 = time.time()
+    print(f"[ingest] gerando embeddings de {n_total} chunks...", flush=True)
     for i in range(0, len(records), batch_size):
         batch = records[i:i + batch_size]
         try:
@@ -76,16 +82,21 @@ def _embed_all(records, embedder, batch_size=64):
             for r, v in zip(batch, vecs):
                 vectors[(r["doc_id"], r["chunk_id"])] = v
         except Exception as e:
-            print(f"[ingest] AVISO: lote {i}-{i+len(batch)} falhou no embedding "
-                  f"({e}) — tentando um por um pra isolar o(s) chunk(s) problemático(s).")
+            print(f"[ingest] WARNING: batch {i}-{i+len(batch)} failed during embedding "
+                  f"({e}) - retrying one by one to isolate the offending chunk(s).")
             for r in batch:
                 try:
                     vectors[(r["doc_id"], r["chunk_id"])] = embedder.encode([r["text"]])[0]
                 except Exception as e2:
                     n_skipped += 1
-                    print(f"[ingest]   pulando chunk {r['source']}#{r['chunk_id']} "
-                          f"— ainda falha isolado: {e2}")
-        print(f"[ingest] embutidos {min(i + batch_size, len(records))}/{len(records)} chunks")
+                    print(f"[ingest]   skipping chunk {r['source']}#{r['chunk_id']} "
+                          f"- still fails in isolation: {e2}")
+        done = min(i + batch_size, n_total)
+        if done % step_records < batch_size or done == n_total:
+            elapsed = time.time() - t0
+            eta = (elapsed / done) * (n_total - done) if done else 0
+            print(f"[ingest]   {done}/{n_total} chunks  "
+                  f"({elapsed:.0f}s decorridos, ~{eta:.0f}s restantes)", flush=True)
     return vectors, n_skipped
 
 
@@ -122,15 +133,15 @@ def partition_documents(records):
 
 def initial_load(client: QdrantClient, embedder, pdf_dir: str, batch_size: int = 64):
     records = load_and_chunk_pdfs(pdf_dir)
-    print(f"[ingest] {len(records)} chunks extraídos de PDFs em '{pdf_dir}'.")
+    print(f"[ingest] {len(records)} chunks extracted from PDFs in '{pdf_dir}'.")
     if not records:
-        print("[ingest] nenhum chunk encontrado — confira se há PDFs no diretório.")
+        print("[ingest] no chunks found - check that the directory contains PDFs.")
         return []
 
     by_doc, doc_ids, sentinel_set, reservoir_set, active_set = partition_documents(records)
-    print(f"[ingest] {len(doc_ids)} artigos: {len(sentinel_set)} sentinela, "
-          f"{len(reservoir_set)} reservatório (fora do índice inicial), "
-          f"{len(active_set)} ativos.")
+    print(f"[ingest] {len(doc_ids)} articles: {len(sentinel_set)} sentinel, "
+          f"{len(reservoir_set)} reservoir (held out of the initial index), "
+          f"{len(active_set)} active.")
 
     vectors, n_skipped = _embed_all(records, embedder, batch_size)
 
@@ -176,23 +187,23 @@ def initial_load(client: QdrantClient, embedder, pdf_dir: str, batch_size: int =
         pickle.dump(reservoir_data, f)
     n_reservoir_chunks = sum(len(v) for v in reservoir_data.values())
 
-    print(f"[ingest] {len(sentinel_set)} artigo(s) marcados como sentinela "
-          f"(nunca serão deletados pelo churn — usados no teste de auto-alcançabilidade).")
-    print(f"[ingest] reservatório salvo em {config.RESERVOIR_FILE}: "
-          f"{len(reservoir_data)} artigos, {n_reservoir_chunks} chunks, "
-          f"fora do índice inicial — entram durante o churn de {'workload.py'}.")
+    print(f"[ingest] {len(sentinel_set)} article(s) marked as sentinel "
+          f"(never deleted by churn - used for the self-reachability test).")
+    print(f"[ingest] reservoir saved to {config.RESERVOIR_FILE}: "
+          f"{len(reservoir_data)} articles, {n_reservoir_chunks} chunks, "
+          f"held out of the initial index - admitted during churn by {'workload.py'}.")
     if n_skipped:
-        print(f"[ingest] AVISO: {n_skipped} chunk(s) pulado(s) por erro de encoding "
-              f"irrecuperável.")
-    print(f"[ingest] índice inicial: {len(all_ids)} pontos indexados "
-          f"({len(active_set)} artigos ativos + {len(sentinel_set)} sentinela).")
+        print(f"[ingest] WARNING: {n_skipped} chunk(s) skipped due to unrecoverable "
+              f"encoding errors.")
+    print(f"[ingest] initial index: {len(all_ids)} points indexed "
+          f"({len(active_set)} active articles + {len(sentinel_set)} sentinel).")
     return all_ids
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mock", action="store_true", help="usa embedding mock (offline)")
-    parser.add_argument("--recreate", action="store_true", help="recria a coleção do zero")
+    parser.add_argument("--mock", action="store_true", help="use mock embeddings (offline)")
+    parser.add_argument("--recreate", action="store_true", help="recreate the collection from scratch")
     parser.add_argument("--pdf-dir", default=config.PDF_DIR)
     args = parser.parse_args()
 
@@ -202,6 +213,6 @@ if __name__ == "__main__":
     ids = initial_load(client, embedder, args.pdf_dir)
 
     info = client.get_collection(config.COLLECTION_NAME)
-    print(f"[ingest] estado final: points_count={info.points_count} "
+    print(f"[ingest] final state: points_count={info.points_count} "
           f"indexed_vectors_count={info.indexed_vectors_count} "
           f"segments_count={info.segments_count} status={info.status}")

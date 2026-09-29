@@ -111,7 +111,32 @@ RUN_METADATA_DIR = "./data/run_metadata"
 # saturado em 1,0 e insensível a degradação.
 QUERY_SET_FILE = "./data/queries.json"
 QUERY_BATCH_SIZE = 5     # nº de consultas disparadas por ciclo do workload
-RECALL_QUERY_COUNT = 20  # nº de consultas usadas em cada checagem de recall
+RECALL_QUERY_COUNT = 50  # nº de consultas usadas em cada checagem de recall
+
+# --- Ponto de operação da busca (ef do HNSW) ------------------------------
+# DESCOBERTO NO SMOKE TEST DO PILOTO (2026-09-19): sem hnsw_ef explícito, o
+# Qdrant usa um ef de busca muito maior que k. Num índice de ~5.600 pontos
+# isso faz a busca aproximada percorrer boa parte do grafo e devolver
+# praticamente o mesmo top-k da busca exata — recall@k cravado em 1,000 já
+# nos primeiros minutos, sem margem para medir degradação.
+#
+# Isso é um problema de INSTRUMENTAÇÃO, não um resultado: um recall que não
+# pode cair não distingue "não houve degradação" de "o instrumento não tinha
+# resolução". Com ef alto o excesso de busca compensa dano no grafo, que é
+# exatamente o fenômeno que Xiao et al. descrevem (pontos inalcançáveis).
+#
+# ef é o parâmetro acurácia/latência do HNSW, e sistemas em produção operam
+# com ef modesto para caber no SLO de latência. SEARCH_HNSW_EF define esse
+# ponto de operação; ele é usado pelo workload (latência), pela checagem de
+# sentinelas e pela coluna recall_at_k.
+SEARCH_HNSW_EF = 32
+
+# Escada de ef medida a cada checagem de recall. Reportar a degradação em
+# vários pontos de operação — em vez de escolher um — evita a acusação de que
+# o ef foi ajustado até a métrica se mover, e transforma "o recall caiu" em
+# "o recall caiu e a queda depende de ef desta forma", que é um resultado
+# mais forte. Gera as colunas recall_ef_<N> no CSV.
+RECALL_EF_LADDER = [16, 32, 128]
 
 # --- Churn (unidade: DOCUMENTOS/artigos, não chunks) ----------------------
 # Cada artigo tem em média ~28 chunks no corpus atual (6996 chunks / 246
@@ -132,13 +157,49 @@ CHURN_BURST_PATTERN = [0, 0, 3, 0, 0, 1, 0, 4, 0, 2]
 CHURN_RANDOM_SEED = 1234
 
 # --- Coletor --------------------------------------------------------------
+# CADÊNCIAS DESACOPLADAS — barato a cada poll, caro raramente.
+#
+# As métricas estruturais (indexed_vector_excess, telemetry, cgroup) custam
+# duas chamadas HTTP e algumas leituras de arquivo: podem ser lidas a 5s. E
+# PRECISAM ser: no smoke test um vacuum derrubou o excess de 873 para 527
+# dentro de um único poll. A 60s só se veria o envelope, não os eventos.
+#
+# Já as sondas de qualidade são caras. Com RECALL_QUERY_COUNT=50 e uma escada
+# de 3 valores de ef, cada checagem dispara 50 x (1 exata + 3 aproximadas) =
+# 200 buscas, das quais 50 são varreduras completas do índice.
+#
+# Medido com a config anterior (recall a cada 3 polls):
+#     workload            :  2,50 buscas/s
+#     collector           : 15,33 buscas/s   -> 6,1x o workload
+# O instrumento gerava seis vezes mais carga que o sistema medido. Isso é
+# especialmente ruim para o C0, que deveria ser "sem workload": ele passava a
+# receber 15 buscas/s do próprio coletor, e o contraste C0 x C1 colapsava.
+#
+# Com 12 polls (60s): 3,83 buscas/s = 1,5x o workload, e ainda 1.440 amostras
+# de recall em 24h — muito além do que qualquer teste de tendência exige.
+#
+# NOTA DE VALIDADE: a carga do instrumento é idêntica nos quatro cenários, ou
+# seja, é efeito de bloco e não pode produzir diferença espúria ENTRE grupos.
+# Mas o nível absoluto de carga é parcialmente do instrumento — declarar nas
+# ameaças à validade.
 COLLECTOR_POLL_INTERVAL_SECONDS = 5.0
-RECALL_CHECK_EVERY_N_POLLS = 3   # a cada N polls, mede recall@k (exato vs. aproximado)
+RECALL_CHECK_EVERY_N_POLLS = 12   # 60s: 200 buscas por checagem, 50 delas exatas
 RECALL_K = 10
-SENTINEL_CHECK_EVERY_N_POLLS = 3
+SENTINEL_CHECK_EVERY_N_POLLS = 12
 SENTINEL_CHECK_SAMPLE_SIZE = 30
-# Varredura de disco roda menos vezes que o poll principal: no Windows ela
-# colidiu com o otimizador renomeando arquivos de segmento, gerando centenas
-# de erros "Acesso negado" (os error 5) e inflando storage_disk_mb no fim de
-# uma execução de 6h. 12 polls * 5s = ~60s por padrão.
-STORAGE_CHECK_EVERY_N_POLLS = 12
+# Varredura de disco roda menos vezes que o poll principal. O valor 12 (~60s)
+# era uma mitigação do WINDOWS, onde a varredura colidia com o otimizador
+# renomeando arquivos de segmento e gerava centenas de erros "Acesso negado"
+# (os error 5), inflando storage_disk_mb no fim de uma execução de 6h.
+#
+# No Fedora esse problema não existe, e o preço da cautela apareceu no smoke
+# test: em 4min30 houve apenas 5 amostras distintas de storage_disk_mb. A
+# série vira uma escada, e uma tendência calculada sobre 5 degraus não é
+# confiável — o storage saltou de 354 MB para 1440 MB e caiu para 914 MB
+# sem que se possa dizer quando, nem se a queda foi uma passagem do
+# otimizador ou várias.
+#
+# 3 polls * 5s = ~15s. Em 24h dá ~5.760 amostras; no piloto de 30 min, 120.
+# O custo é um `du` por leitura, que num diretório de poucos GB em ext4/btrfs
+# com cache quente fica bem abaixo de 100 ms.
+STORAGE_CHECK_EVERY_N_POLLS = 3

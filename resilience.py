@@ -28,7 +28,7 @@ def retry_call(fn, *args, max_retries=3, base_delay=1.5, label="", **kwargs):
             if attempt == max_retries:
                 break
             wait = base_delay * attempt
-            print(f"[resilience] timeout/erro em '{label}' (tentativa {attempt}/{max_retries}): {e} — retry em {wait:.1f}s")
+            print(f"[resilience] timeout/error on '{label}' (attempt {attempt}/{max_retries}): {e} - retrying in {wait:.1f}s")
             time.sleep(wait)
-    print(f"[resilience] FALHA definitiva em '{label}' após {max_retries} tentativas: {last_exc}")
+    print(f"[resilience] PERMANENT FAILURE on '{label}' after {max_retries} attempts: {last_exc}")
     raise CallFailed(f"{label}: {last_exc}") from last_exc

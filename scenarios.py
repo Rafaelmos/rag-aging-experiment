@@ -57,28 +57,28 @@ LEGACY_ALIASES = {
 
 SCENARIO_INFO = {
     C0_IDLE: {
-        "label": "C0 — Idle",
+        "label": "C0 - Idle",
         "queries": False,
         "churn": "none",
-        "question": "Existe degradação mesmo sem workload externo?",
+        "question": "Does degradation occur even without an external workload?",
     },
     C1_STABLE: {
-        "label": "C1 — Stable",
+        "label": "C1 - Stable",
         "queries": True,
         "churn": "none",
-        "question": "Consultas repetidas, sem atualizações, provocam degradação?",
+        "question": "Do repeated queries without updates cause degradation?",
     },
     C2_STEADY: {
-        "label": "C2 — Steady Churn",
+        "label": "C2 - Steady Churn",
         "queries": True,
         "churn": "steady",
-        "question": "Inserts/deletes contínuos provocam degradação cumulativa?",
+        "question": "Do continuous inserts/deletes cause cumulative degradation?",
     },
     C3_BURSTY: {
-        "label": "C3 — Bursty Churn",
+        "label": "C3 - Bursty Churn",
         "queries": True,
         "churn": "bursty",
-        "question": "A forma temporal do churn influencia a degradação?",
+        "question": "Does the temporal shape of churn influence degradation?",
     },
 }
 
@@ -93,15 +93,15 @@ def resolve_scenario(name: str) -> str:
         return name
     if name in LEGACY_ALIASES:
         canonical = LEGACY_ALIASES[name]
-        print(f"[scenarios] AVISO: '{name}' é nomenclatura do v5; usando '{canonical}'.")
+        print(f"[scenarios] WARNING: '{name}' is v5 naming; using '{canonical}'.")
         if name == "natural":
-            print("[scenarios] AVISO: o antigo 'natural' NÃO é equivalente a C3. No v5 ele "
-                  "executava mais churn TOTAL que o 'artificial' (confundidor); em C3 o "
-                  "volume total é igualado ao de C2. Não compare 1:1 com dados do v5.")
+            print("[scenarios] WARNING: the old 'natural' is NOT equivalent to C3. In v5 it "
+                  "performed more TOTAL churn than 'artificial' (a confounder); in C3 total "
+                  "volume is matched to C2. Do not compare 1:1 with v5 data.")
         return canonical
     raise ScenarioConfigError(
-        f"cenário desconhecido: '{name}'. Use um de {ALL_SCENARIOS} "
-        f"(ou um alias do v5: {list(LEGACY_ALIASES)})."
+        f"unknown scenario: '{name}'. Use one of {ALL_SCENARIOS} "
+        f"(or a v5 alias: {list(LEGACY_ALIASES)})."
     )
 
 
@@ -113,16 +113,16 @@ def validate_burst_pattern(pattern, docs_per_cycle) -> float:
     observada entre os dois cenários fica confundida com volume.
     """
     if not pattern:
-        raise ScenarioConfigError("CHURN_BURST_PATTERN está vazio.")
+        raise ScenarioConfigError("CHURN_BURST_PATTERN is empty.")
     if any((not isinstance(x, int)) or x < 0 for x in pattern):
-        raise ScenarioConfigError("CHURN_BURST_PATTERN deve conter inteiros >= 0.")
+        raise ScenarioConfigError("CHURN_BURST_PATTERN must contain integers >= 0.")
     mean = sum(pattern) / len(pattern)
     if abs(mean - docs_per_cycle) > 1e-9:
         raise ScenarioConfigError(
-            f"média de CHURN_BURST_PATTERN = {mean:.4f}, mas CHURN_DOCS_PER_CYCLE = "
-            f"{docs_per_cycle}. C2 e C3 precisam do MESMO volume total de churn para "
-            f"serem comparáveis — ajuste o padrão (soma deve ser "
-            f"{docs_per_cycle * len(pattern):g} em {len(pattern)} ciclos) ou o k."
+            f"mean of CHURN_BURST_PATTERN = {mean:.4f}, but CHURN_DOCS_PER_CYCLE = "
+            f"{docs_per_cycle}. C2 and C3 require the SAME total churn volume to be "
+            f"comparable - adjust the pattern (sum must be "
+            f"{docs_per_cycle * len(pattern):g} over {len(pattern)} cycles) or adjust k."
         )
     return mean
 
@@ -156,11 +156,11 @@ class ChurnPolicy:
     def describe(self) -> str:
         info = SCENARIO_INFO[self.scenario]
         if self.scenario == C2_STEADY:
-            churn = f"steady, {self.docs_per_cycle} doc(s)/ciclo"
+            churn = f"steady, {self.docs_per_cycle} doc(s)/cycle"
         elif self.scenario == C3_BURSTY:
-            churn = (f"bursty, padrão {self.burst_pattern} "
-                     f"(média {self.mean:g} doc(s)/ciclo, igual a C2)")
+            churn = (f"bursty, pattern {self.burst_pattern} "
+                     f"(mean {self.mean:g} doc(s)/cycle, matched to C2)")
         else:
-            churn = "nenhum"
-        queries = "sim" if info["queries"] else "não"
-        return f"{info['label']} | consultas: {queries} | churn: {churn}"
+            churn = "none"
+        queries = "yes" if info["queries"] else "no"
+        return f"{info['label']} | queries: {queries} | churn: {churn}"

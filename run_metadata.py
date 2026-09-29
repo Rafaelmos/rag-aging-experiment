@@ -122,4 +122,4 @@ def finalize(path: str, **fields):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2, ensure_ascii=False)
     except Exception as e:  # metadados nunca devem derrubar uma execução de 24h
-        print(f"[run_metadata] aviso: não consegui finalizar '{path}': {e}")
+        print(f"[run_metadata] warning: could not finalize '{path}': {e}")

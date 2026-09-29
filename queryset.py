@@ -29,15 +29,15 @@ def load_query_texts(path: str = None):
     path = path or config.QUERY_SET_FILE
     if not os.path.exists(path):
         raise QuerySetError(
-            f"conjunto de consultas não encontrado em '{path}'. Ele faz parte do "
-            f"experimento (não é gerado automaticamente) — restaure o arquivo do "
-            f"repositório ou aponte config.QUERY_SET_FILE para o caminho correto."
+            f"query set not found at '{path}'. It is part of the experiment "
+            f"(it is not generated automatically) - restore the file from the "
+            f"repository or point config.QUERY_SET_FILE at the correct path."
         )
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     queries = data.get("queries") or []
     if not queries:
-        raise QuerySetError(f"'{path}' não contém nenhuma consulta em 'queries'.")
+        raise QuerySetError(f"'{path}' contains no queries under 'queries'.")
     return queries
 
 
@@ -50,8 +50,8 @@ def build_query_set(embedder, n: int, path: str = None):
     texts = load_query_texts(path)
     if n > len(texts):
         raise QuerySetError(
-            f"pedidas {n} consultas, mas o conjunto tem apenas {len(texts)}. "
-            f"Adicione mais consultas em '{path or config.QUERY_SET_FILE}' ou reduza o parâmetro."
+            f"requested {n} queries, but the set has only {len(texts)}. "
+            f"Add more queries to '{path or config.QUERY_SET_FILE}' or lower the parameter."
         )
     chosen = texts[:n]
     vectors = embedder.encode(chosen)

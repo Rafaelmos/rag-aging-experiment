@@ -3,6 +3,7 @@ Extração de texto de PDFs e divisão em chunks (passagens) para indexação.
 """
 import logging
 import re
+import time
 from pathlib import Path
 from pypdf import PdfReader
 
@@ -63,7 +64,18 @@ def load_and_chunk_pdfs(pdf_dir: str):
     """
     records = []
     pdf_dir = Path(pdf_dir)
-    for pdf_path in sorted(pdf_dir.glob("*.pdf")):
+    paths = sorted(pdf_dir.glob("*.pdf"))
+    total = len(paths)
+
+    # Progresso explícito: esta etapa leva minutos num corpus de centenas de
+    # PDFs e NÃO imprimia nada até terminar. Num script feito para rodar dias
+    # sem supervisão, uma fase longa e muda leva o operador a achar que
+    # travou e interromper uma execução que estava saudável.
+    print(f"[ingest] lendo {total} PDF(s) de '{pdf_dir}'...", flush=True)
+    t0 = time.time()
+    step = max(1, total // 20)  # ~20 linhas de progresso, independente do total
+
+    for n, pdf_path in enumerate(paths, 1):
         text = extract_text_from_pdf(str(pdf_path))
         chunks = chunk_text(text)
         for i, chunk in enumerate(chunks):
@@ -73,4 +85,9 @@ def load_and_chunk_pdfs(pdf_dir: str):
                 "text": chunk,
                 "source": pdf_path.name,
             })
+        if n % step == 0 or n == total:
+            elapsed = time.time() - t0
+            eta = (elapsed / n) * (total - n)
+            print(f"[ingest]   {n}/{total} PDFs  {len(records)} chunks  "
+                  f"({elapsed:.0f}s decorridos, ~{eta:.0f}s restantes)", flush=True)
     return records
