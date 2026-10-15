@@ -32,6 +32,36 @@ então feitas em `autoresearch/agent_analysis.py`, usando a semântica de
 cenário documentada no README do repositório. O mapeamento é declarado, não
 inferido. Ver também §17 (Limitações).
 
+### 0.1 Execução do harness (tentativa 1, perfil `full`)
+
+`python3 train.py` (perfil `full`) foi executado sobre os dados completos e
+**foi interrompido por limite de tempo do ambiente** após ~45 min de CPU. O
+harness é Python puro e carrega ~2,9 M linhas como dicionários. Ele concluiu a
+auditoria, as estatísticas descritivas e a análise temporal/fases/pontos de
+mudança (`analysis/audit/`, `analysis/descriptive/`, `analysis/temporal/`), mas
+não chegou às comparações, à robustez, às evidências nem ao `final_report.md`.
+Por isso não há `autoresearch_results/attempt_0001.json`.
+
+Concordância entre os resultados parciais do harness e esta análise (72 h):
+
+| Métrica | Harness (inclinação/h) | Esta análise | Comentário |
+|---|---|---|---|
+| `container_mem_kernel_mb` C2 / C3 | 1,227 / 0,606 MB/h | 1,226 / 0,605 MB/h | concordam |
+| `qdrant_rss_mb` C2 / C3 | 0,021 / 0,034 MB/h | 0,011 (n.s.) / 0,028 MB/h | mesma ordem; o harness inclui o warm-up |
+| `storage_disk_mb` C2 | 0,40 MB/h (p_adj=0,026) | 0,30 MB/h (p_HAC=0,07) | marginal nos dois |
+| `recall_at_k` | ≈0 (n.s.) | ≈0 (n.s.) | concordam |
+| `latency_ms` C2 / C3 | **+7 % / +10 %** (p≈1e−18) | query p95 **−5 % / −20 %**; escrita: degrau e platô | **divergem: artefato do harness** |
+
+A divergência de latência vem de o harness tratar `latency_ms` como uma série
+única, **misturando query, insert e delete** (cujas latências diferem em
+5–10×). O degrau das escritas em 3,5 h/14 h desloca a média combinada e parece
+uma "tendência". A análise por operação (§7, §9) mostra que não é degradação
+cumulativa. Os IC de inclinação do harness em `trends.csv` estão em unidades
+por segundo, embora a coluna se chame `slope_ci95_*`. A correção de
+autocorrelação aplicada sobre dados brutos de 5 s ainda produz valores-p
+extremos para variações de 0,1 % (ex.: RSS de C1), o que reforça o uso de bins
+horários com HAC aqui.
+
 Unidade estatística: **uma run por (duração, cenário)**. As séries foram
 agregadas em bins de 1 h (72 h e 24 h) ou 1 min (piloto). Toda incerteza
 reportada é **intra-run** (erros-padrão HAC/Newey–West, bootstrap em blocos
