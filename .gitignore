@@ -42,3 +42,8 @@ coverage.*
 
 # compiled python files
 *.pyc
+
+# v7 (xiao_gist): datasets grandes e checkpoints não vão para o git
+data/datasets/
+data/xiao_gist/**/checkpoint.npz
+data/xiao_gist/**/checkpoint.npz.tmp.npz

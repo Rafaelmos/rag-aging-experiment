@@ -10,3 +10,8 @@ sentence-transformers
 
 # só para gerar PDFs sintéticos de teste (opcional, não precisa no experimento real)
 reportlab
+
+# v7 (xiao_gist): análise e figuras
+pandas
+scipy
+matplotlib
