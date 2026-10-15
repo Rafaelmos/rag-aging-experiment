@@ -1,0 +1,15 @@
+metric,trend_72h,control_trend,effect,statistical_evidence,robustness,alternative_explanation,assessment
+Container kernel memory (slab reclaimable),"C2 +1.226 MB/h, C3 +0.605 MB/h, linear, persistent",C1 +0.0002 MB/h (flat); C0 flat,"DiD C2 +57.6 MB [48.4,66.4]; C3 +28.4 MB [24.1,32.9]",p_HAC<1e-100; replicated in 24 h at same rate,identical across warm-up/outlier/half/Theil-Sen variants,~100% reclaimable slab; scales with optimizer/write-op count; no latency/recall correlate; no memory pressure tested,weakly_supports_aging
+Qdrant RSS,"C2 +0.16%, C3 +0.54% (plateau after warm-up)",C1 -0.11%,"DiD C2 +0.59 MB, C3 +1.38 MB (<1% of level)",C3 slope p=3e-13; C2 p=0.19,C3 2nd-half slope +0.0327/h (p=0.011),warm-up plateau; level set in first hours,neutral
+Container anon memory,"C2 +0.62%, C3 +1.01% (plateau after warm-up)",C1 +0.26%,"DiD C2 +0.46 MB, C3 +0.93 MB (<1% of level)",C3 slope p=2.7e-08; C2 p=1.2e-08,C3 2nd-half slope -0.0013/h (p=0.63),warm-up plateau; level set in first hours,neutral
+Storage disk,"C2 +1.04%, C3 -0.06%",C1 constant,DiD C2 +13.6 MB (~1%),C2 p=0.073,C2 p ranges 0.07-0.23 across variants,optimizer oscillation,inconclusive
+Deleted vectors / indexed excess,"stationary (~1050 C2, ~1150 C3); C2 -2.3%",0 (no deletes),no accumulation,bounded series,same in 24 h,optimizer keeps pace,against_aging
+Query p50 latency,"C2 +0.1%, C3 +0.6%",C1 +0.13%,flat,post-change-point slope ~0,replicated in 24 h (same step times),deterministic regime change,weakly_against_aging
+Query p95 latency,"C2 -4.6%, C3 -20.2%",C1 +0.23%,no increase; tail improves after a step,post-change-point slope ~0,replicated in 24 h (same step times),deterministic regime change,against_aging
+Query p99 latency,"C2 -7.0%, C3 -13.5%",C1 -0.07%,no increase; tail improves after a step,post-change-point slope ~0,replicated in 24 h (same step times),deterministic regime change,against_aging
+Insert p95 latency,"C2 +1.4%, C3 +8.5% (step at ~14 h)",n/a (no writes in control),step +20-50% then plateau,post-change-point slope ~0 (p>0.5),step times replicated in 24 h,"regime transition, not accumulation",weakly_against_aging
+Delete p95 latency,"C2 +1.4%, C3 +18.7% (step at ~14 h)",n/a (no writes in control),step +20-50% then plateau,post-change-point slope ~0 (p>0.5),step times replicated in 24 h,"regime transition, not accumulation",weakly_against_aging
+Query throughput,"C2 ~0%, C3 -0.22%",C1 ~0%,negligible,-,-,fixed-rate workload,weakly_against_aging
+Recall@10 (ef=32),"C2 0.9973->0.9974, C3 0.9971->0.9973",C1 0.998 flat,DiD ~0 (CI includes 0),p=0.51/0.29,stable in 24 h and 30 min,-,against_aging
+Sentinel retrieval failure,"<=0.05%, isolated events",0,"DiD ~3e-4 (C3), CI includes 0",not robust,pattern not replicated,rare events,inconclusive
+CPU,system C2 +9.3% (step); container C2 -2.2%,flat,host CPU rise not in Qdrant container,-,replicated in 24 h,activity outside Qdrant (workload/collector/host),weakly_against_aging
