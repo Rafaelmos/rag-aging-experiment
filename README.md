@@ -83,6 +83,7 @@ fenômeno do Xiao são configuráveis. Cada um vira uma condição:
 | `default` | Qdrant como vem: vacuum com ≥ 20 % de deletados no segmento; healing com `healing_threshold = 0,3` | o comportamento real de produção |
 | `no_healing` | `QDRANT__STORAGE__HNSW_GLOBAL_CONFIG__HEALING_THRESHOLD=0.0` (variável do servidor) | sem healing, o grafo antigo não é reaproveitado quando há deleções; cada otimização reindexa o segmento do zero |
 | `no_vacuum` | `deleted_threshold = 1.0`, `vacuum_min_vector_number = 10⁹` | deletados ficam nos segmentos; é o mais próximo do `markDelete` sem compactação do `hnswlib` |
+| `frozen` | todas as otimizações desligadas após a construção (`max_optimization_threads = 0`) | nenhuma manutenção: deletados ficam no grafo original, que nunca é reparado (ver §4.1) |
 
 Em todas: `indexing_threshold = 1 KB` (todo segmento com pontos vira HNSW,
 como no `hnswlib`; pontos em segmento *plain* seriam achados por força bruta)
@@ -98,6 +99,79 @@ Observação do teste em pequena escala: no Qdrant, deletados também são
 eliminados quando o otimizador de **indexação** reescreve um segmento, não só
 pelo vacuum. A condição `no_vacuum` desliga só o vacuum; a coluna
 `seg_deleted_vectors` mostra quantos deletados de fato permanecem.
+
+## 4.1 Bancada de teste da hipótese
+
+Pergunta: **o que impede o fenômeno do Xiao no Qdrant é a manutenção do
+índice?** Para responder sem confundir causas, a bancada roda cinco braços com
+o mesmo dataset, a mesma máquina, a mesma regra de carga e as mesmas métricas,
+mudando só o motor ou o mecanismo de manutenção:
+
+| Braço | O que é | Papel |
+|---|---|---|
+| `hnswlib` | o próprio `hnswlib`, com `mark_deleted` + `add_items(replace_deleted=True)`, como no código do Xiao | **controle positivo**: mostra que a bancada detecta o fenômeno quando ele existe |
+| `frozen` | Qdrant com todas as otimizações desligadas após a construção | efeito das deleções sozinhas no grafo do Qdrant, sem nenhuma manutenção |
+| `no_healing` | Qdrant reconstruindo segmentos do zero | manutenção por reconstrução completa |
+| `default` | Qdrant como vem (reconstrução com healing + vacuum) | produção |
+| `no_vacuum` | Qdrant sem vacuum | papel do vacuum |
+
+Cada braço roda com várias sementes (`XG_SEED`), de modo que a comparação usa
+a **execução** como unidade estatística, com variância entre réplicas, e não
+milhares de iterações correlacionadas.
+
+**Como ler o resultado:**
+
+| Se... | então... |
+|---|---|
+| `hnswlib` **não** cresce | a bancada não reproduz o Xiao (dados, escala ou iterações insuficientes). Nada se conclui sobre o Qdrant; aumentar `N_BASE` ou `ITERATIONS` |
+| `hnswlib` cresce e `frozen` cresce, mas `default`/`no_healing` não | **a manutenção do Qdrant impede o fenômeno** (a hipótese) |
+| `hnswlib` cresce e nem `frozen` cresce | o que protege o Qdrant não é a manutenção, e sim a arquitetura de update: o ponto reinserido vai para outro segmento em vez de substituir o slot do deletado com reparo local de arestas, que é o que o Xiao identifica como causa |
+| `default` cresce mais que `no_healing` | o healing (reparo local) introduz pontos inalcançáveis, de forma parecida com o `replaced_update` |
+| `no_vacuum` difere de `default` | o vacuum tem papel próprio |
+
+**Validação da métrica:** no `hnswlib`, a bancada também lê o grafo salvo
+(`hnsw_graph.py`) e calcula a definição estrutural do artigo (in-degree zero
+em todas as camadas) e a alcançabilidade por BFS a partir do ponto de entrada.
+No teste com dados sintéticos, as três medidas coincidiram ou diferiram em
+poucos pontos (ex.: 74 × 72 de 20 mil após 20 iterações). A BFS percorre todas
+as arestas das camadas superiores, enquanto a busca desce por um único
+caminho, então a BFS é um limite inferior para os inalcançáveis da busca. Isso
+mostra que a medida por busca usada no Qdrant, onde o grafo não é acessível,
+equivale à definição do artigo.
+
+**Limite do braço `frozen`:** com as otimizações desligadas, os pontos
+reinseridos ficam num segmento sem índice (força bruta). Depois de k
+iterações, só ~0,95^k dos pontos continuam no grafo original (36 % em 20
+iterações, 8 % em 50), e o segmento sem índice cresce sem limite. Por isso o
+braço roda poucas iterações (`FROZEN_ITERATIONS=50`) e a comparação com ele
+deve usar o mesmo horizonte (`prova_report --horizon 50`).
+
+**Indício do piloto (dados sintéticos, 20 mil pontos, não é resultado):** com
+o grafo congelado e um terço dos pontos deletados, os inalcançáveis ficaram
+entre 11 e 18 de 20 mil, sem crescimento claro. Se isso se repetir no GIST, a
+terceira linha da tabela (arquitetura, não manutenção) passa a ser a
+explicação mais provável.
+
+**Como rodar:**
+
+```bash
+./xiao_gist/download_gist.sh
+tmux new -s prova
+./xiao_gist/run_prova.sh 2>&1 | tee -a data/xiao_gist/prova.log
+# padrão: primeiros 100 mil pontos do GIST, 300 iterações (frozen: 50), sementes 42 43 44
+```
+
+Ensaio rápido: `./xiao_gist/run_prova.sh N_BASE=20000 ITERATIONS=30 SEEDS="42"`.
+Relatório: `python -m xiao_gist.prova_report --n-base 100000 --seeds 42 43 44`
+(adicione `--horizon 50` para comparar todos no horizonte do `frozen`). Saídas
+em `data/xiao_gist/prova_n100000_{summary,runs,comparisons}.csv` e figuras em
+`data/xiao_gist/prova_n100000_s<semente>/analysis/` (`fig_hypothesis.png`).
+
+Custo aproximado com 100 mil pontos numa máquina de 16 threads: o `hnswlib`
+leva segundos por iteração; cada braço do Qdrant, de 15 a 40 s. São cerca de
+2 a 4 horas por braço e semente, e 1 a 2 dias para a bancada inteira. Depois
+disso, rodar os braços decisivos com o GIST1M completo (§6.3) confirma se o
+resultado se mantém na escala do artigo.
 
 ## 5. Métricas coletadas
 
@@ -280,7 +354,11 @@ xiao_gist/
 ├── telemetry.py        /telemetry e /metrics do Qdrant
 ├── system_stats.py     processo, cgroup, host, disco
 ├── run.py              laço de iterações com checkpoint
-├── run_conditions.sh   roda as condições reiniciando o Qdrant
+├── run_conditions.sh   roda as condições reiniciando o Qdrant (inclui hnswlib)
+├── run_hnswlib.py      controle positivo: mesmo protocolo no hnswlib
+├── hnsw_graph.py       lê o grafo salvo do hnswlib (in-degree zero, BFS)
+├── run_prova.sh        bancada de teste da hipótese (braços × sementes)
+├── prova_report.py     relatório da bancada (unidade = execução)
 ├── download_gist.sh    baixa o GIST1M
 └── analyze.py          figuras e resumo
 data/xiao_gist/<run>/<condição>/

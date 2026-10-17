@@ -11,6 +11,7 @@
 #
 #  OPÇÕES
 #      CONDITIONS="default no_healing no_vacuum"   ordem de execução
+#                           (também: frozen; hnswlib = controle positivo, sem Qdrant)
 #      ITERATIONS=5000      iterações por condição
 #      NAME=gist_5000       pasta em data/xiao_gist/
 #      N_BASE=0             0 = GIST1M inteiro; >0 = só os primeiros N vetores
@@ -82,16 +83,16 @@ start_qdrant() {
   case "$ENGINE" in
     podman|docker)
       local eflags=()
-      for kv in "${envs[@]}"; do eflags+=(-e "$kv"); done
+      for kv in ${envs[@]+"${envs[@]}"}; do eflags+=(-e "$kv"); done
       $ENGINE run -d --name "$CONTAINER" \
         -p "127.0.0.1:${HTTP_PORT}:6333" -p "127.0.0.1:${GRPC_PORT}:6334" \
-        -v "${storage}:/qdrant/storage:Z" "${eflags[@]}" "$QDRANT_IMAGE" >/dev/null \
+        -v "${storage}:/qdrant/storage:Z" ${eflags[@]+"${eflags[@]}"} "$QDRANT_IMAGE" >/dev/null \
         || fail "não consegui iniciar o container"
       ;;
     binary)
       ( export QDRANT__STORAGE__STORAGE_PATH="$storage" QDRANT__SERVICE__HTTP_PORT="$HTTP_PORT" \
                QDRANT__SERVICE__GRPC_PORT="$GRPC_PORT" QDRANT__TELEMETRY_DISABLED=true
-        for kv in "${envs[@]}"; do export "$kv"; done
+        for kv in ${envs[@]+"${envs[@]}"}; do export "$kv"; done
         nohup "$QDRANT_BIN" > "$STORAGE_ROOT/qdrant_${cond}.log" 2>&1 &
         echo $! > "$STORAGE_ROOT/qdrant.pid" )
       ;;
@@ -111,6 +112,14 @@ for cond in $CONDITIONS; do
   echo "=============================================================="
   echo " condição: $cond   iterações: $ITERATIONS   início: $(date '+%F %T')"
   echo "=============================================================="
+  if [[ "$cond" == "hnswlib" ]]; then
+    # controle positivo: roda em processo, sem Qdrant
+    extra=()
+    [[ "$RESUME" == "1" ]] && extra+=(--resume)
+    python -m xiao_gist.run_hnswlib --run-name "$NAME" --iterations "$ITERATIONS" --n-base "$N_BASE" ${extra[@]+"${extra[@]}"} \
+      || echo "[aviso] hnswlib terminou com erro; use RESUME=1 para continuar."
+    continue
+  fi
   storage="$STORAGE_ROOT/$cond"
   stop_qdrant
   if [[ "$RESUME" != "1" ]]; then rm -rf "$storage"; fi
@@ -119,7 +128,7 @@ for cond in $CONDITIONS; do
   extra=()
   [[ "$RESUME" == "1" ]] && extra+=(--resume)
   QDRANT_STORAGE_DIR="$storage" python -m xiao_gist.run \
-    --condition "$cond" --run-name "$NAME" --iterations "$ITERATIONS" --n-base "$N_BASE" "${extra[@]}" \
+    --condition "$cond" --run-name "$NAME" --iterations "$ITERATIONS" --n-base "$N_BASE" ${extra[@]+"${extra[@]}"} \
     || echo "[aviso] condição $cond terminou com erro; veja o log. Use RESUME=1 para continuar."
   stop_qdrant
 done

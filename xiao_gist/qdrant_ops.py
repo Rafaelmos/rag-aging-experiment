@@ -130,3 +130,9 @@ def reconcile(c: QdrantClient, cur_id: np.ndarray, base: np.ndarray, batch: int)
     if len(missing):
         upsert(c, missing, base[np.array([pos[int(m)] for m in missing])], batch)
     return {"reconciled_missing": int(len(missing)), "reconciled_extra": int(len(extra))}
+
+
+def freeze(c: QdrantClient) -> None:
+    """Desliga todas as otimizações (indexação, merge, vacuum, healing)."""
+    c.update_collection(config.COLLECTION,
+                        optimizers_config=models.OptimizersConfigDiff(max_optimization_threads=0))

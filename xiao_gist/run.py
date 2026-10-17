@@ -255,6 +255,10 @@ def main():
         load_s = time.time() - t0
         build_s, ok = qdrant_ops.wait_idle(c, timeout_s=24 * 3600)
         print(f"[run] carga {load_s:.1f}s, indexação {build_s:.1f}s (ok={ok})")
+        if config.CONDITIONS[args.condition].get("freeze_after_build"):
+            qdrant_ops.freeze(c)
+            coll_cfg["frozen_after_build"] = True
+            print("[run] otimizações desligadas (max_optimization_threads = 0)")
         write_metadata(out_dir, args, ds, coll_cfg, {"initial_load_s": load_s, "initial_index_s": build_s,
                                                      "initial_index_ok": ok})
         cur_id = np.arange(n, dtype=np.int64)
@@ -298,7 +302,7 @@ def main():
         cur_id[sel] = new_ids
 
         wait_s, wait_ok = (0.0, None)
-        if config.WAIT_OPTIMIZER:
+        if config.WAIT_OPTIMIZER and config.CONDITIONS[args.condition].get("wait_optimizer", True):
             wait_s, wait_ok = qdrant_ops.wait_idle(c, timeout_s=config.WAIT_OPTIMIZER_TIMEOUT_S)
 
         row, unreach_q0 = measure(c, ds, it, cur_id, prev_unreach, ever_unreach, tel_state, out_dir,

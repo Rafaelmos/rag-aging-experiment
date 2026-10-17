@@ -135,4 +135,19 @@ CONDITIONS = {
         "optimizers": {"deleted_threshold": 1.0, "vacuum_min_vector_number": 1_000_000_000},
         "server_env": {},
     },
+    # Sem NENHUMA manutenção: o índice é construído normalmente e, antes da
+    # iteração 0, todas as otimizações são desligadas
+    # (max_optimization_threads = 0). Os deletados ficam no grafo original,
+    # que nunca é reconstruído nem reparado; os pontos reinseridos ficam num
+    # segmento plain (busca por força bruta). Testa o efeito das deleções
+    # sozinhas sobre o grafo do Qdrant. Só faz sentido enquanto boa parte
+    # dos pontos ainda está no grafo: após k iterações, ~0,95^k deles
+    # (≈ 36 % em 20 iterações, 8 % em 50). O segmento plain cresce sem
+    # limite; rode com N_BASE menor e poucas iterações (ver README).
+    "frozen": {
+        "optimizers": {"deleted_threshold": 0.2, "vacuum_min_vector_number": 1000},
+        "server_env": {},
+        "freeze_after_build": True,
+        "wait_optimizer": False,
+    },
 }

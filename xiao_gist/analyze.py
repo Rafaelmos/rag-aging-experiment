@@ -31,10 +31,12 @@ import matplotlib.pyplot as plt
 
 from . import config
 
-COLORS = {"default": "#1f77b4", "no_healing": "#d62728", "no_vacuum": "#ff7f0e"}
+COLORS = {"default": "#1f77b4", "no_healing": "#d62728", "no_vacuum": "#ff7f0e",
+          "frozen": "#9467bd", "hnswlib": "#2ca02c"}
 
 SUMMARY_METRICS = [
     "unreach_q0", "unreach_q0_rate", "unreach_union", "unreach_ever", "self_miss_rate_top1",
+    "struct_unreach_bfs", "struct_unreach_indeg0",
     "recall_at_1", "recall_at_10", "recall_at_100", "query_time_avg_ms", "lat_p95_ms", "lat_p99_ms",
     "delete_ms_per_point", "insert_ms_per_point", "update_ms_per_point", "wait_optimizer_s",
     "seg_deleted_vectors", "seg_total", "seg_points_in_plain", "opt_new_duration_s",
@@ -142,6 +144,10 @@ def main():
     panel(runs, ["unreach_q0", "unreach_union", "unreach_ever", "unreach_new", "unreach_recovered",
                  "self_miss_rate_top1"], "fig_unreachable.png",
           "Pontos inalcançáveis (busca exaustiva ef = N, como Xiao et al.)", out)
+    panel(runs, ["unreach_q0_rate", "struct_unreach_bfs_rate", "struct_unreach_indeg0_rate",
+                 "struct_frac_indeg0_le1", "struct_indeg0_mean", "seg_points_in_plain"],
+          "fig_hypothesis.png",
+          "Teste da hipótese: fração inalcançável por motor/condição (struct_* = grafo lido do hnswlib)", out)
     panel(runs, ["recall_at_100", "recall_at_10", "recall_at_1"], "fig_recall.png",
           f"Recall com ef = {config.SEARCH_EF} (Xiao: recall@100, ef = 800)", out)
     panel(runs, ["update_ms_per_point", "delete_ms_per_point", "insert_ms_per_point", "wait_optimizer_s",

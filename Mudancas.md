@@ -98,11 +98,29 @@ do zero) e `no_vacuum` (deletados acumulam). Se o fenômeno aparecer só em
 `no_vacuum`, por exemplo, isso indica que é a manutenção do Qdrant que o
 evita.
 
+## 4.1 Bancada de teste da hipótese (acréscimo)
+
+Para testar se é a manutenção do Qdrant que impede o fenômeno, foram
+acrescentados:
+
+- **controle positivo `hnswlib`** (`run_hnswlib.py`): o mesmo protocolo e as
+  mesmas métricas rodando no `hnswlib`, com a substituição no lugar que o
+  Xiao estuda. Sem ele, um resultado nulo no Qdrant não distinguiria "o Qdrant
+  não sofre" de "a bancada não teria visto";
+- **condição `frozen`**: Qdrant com todas as otimizações desligadas depois da
+  construção (`max_optimization_threads = 0`);
+- **leitura do grafo do `hnswlib`** (`hnsw_graph.py`): in-degree zero em todas
+  as camadas (definição do artigo) e BFS a partir do ponto de entrada, para
+  validar a medida por busca exaustiva;
+- **réplicas por semente** (`run_prova.sh`) e relatório com a execução como
+  unidade estatística (`prova_report.py`), corrigindo a falta de repetições
+  da campanha de 72 h.
+
 ## 5. Arquivos
 
 | Novo | Função |
 |---|---|
-| `xiao_gist/` | todo o experimento v7 (ver README §9) |
+| `xiao_gist/` | todo o experimento v7 (ver README §9), incluindo a bancada de teste da hipótese (README §4.1) |
 | `README.md` | documentação do v7 (o anterior foi para `docs/README_v6.md`) |
 | `Mudancas.md` | este arquivo |
 
