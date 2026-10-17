@@ -78,6 +78,10 @@ stop_qdrant() {
 
 start_qdrant() {
   local cond="$1" storage="$2"
+  # Outro Qdrant na mesma porta faria esta condição gravar no servidor errado.
+  if curl -sf "http://127.0.0.1:${HTTP_PORT}/" >/dev/null; then
+    fail "já existe um Qdrant respondendo na porta ${HTTP_PORT}; pare-o antes (ou use QDRANT_PORT)"
+  fi
   local envs=()
   while IFS= read -r kv; do [[ -n "$kv" ]] && envs+=("$kv"); done < <(server_env "$cond")
   case "$ENGINE" in

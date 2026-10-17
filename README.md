@@ -146,11 +146,14 @@ iterações, 8 % em 50), e o segmento sem índice cresce sem limite. Por isso o
 braço roda poucas iterações (`FROZEN_ITERATIONS=50`) e a comparação com ele
 deve usar o mesmo horizonte (`prova_report --horizon 50`).
 
-**Indício do piloto (dados sintéticos, 20 mil pontos, não é resultado):** com
-o grafo congelado e um terço dos pontos deletados, os inalcançáveis ficaram
-entre 11 e 18 de 20 mil, sem crescimento claro. Se isso se repetir no GIST, a
-terceira linha da tabela (arquitetura, não manutenção) passa a ser a
-explicação mais provável.
+**Primeiro teste (dados sintéticos, 20 mil pontos, uma semente, não é
+resultado):** relatório em
+[`docs/resultados_sinteticos_20k/RELATORIO.md`](docs/resultados_sinteticos_20k/RELATORIO.md).
+O `hnswlib` reproduziu o fenômeno (inalcançáveis de 48 para 268, recall@100
+em queda). O `frozen` degradou mais ainda (6,6 % inalcançáveis em 50
+iterações, recall@100 −5 %, latência p99 +55 %, RSS ×2). `default`,
+`no_healing` e `no_vacuum` não degradaram. Isso apoia a hipótese de que a
+manutenção do Qdrant impede o fenômeno; falta confirmar no GIST.
 
 **Como rodar:**
 
