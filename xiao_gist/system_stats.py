@@ -25,12 +25,16 @@ FIELDS = list(container_stats.FIELDS) + [
 ]
 
 
-def find_qdrant_pid():
+def find_pid(process_name: str = "qdrant"):
     for proc in psutil.process_iter(["name", "pid", "cmdline"]):
         name = (proc.info.get("name") or "").lower()
-        if name == "qdrant" or name.startswith("qdrant"):
+        if name == process_name or name.startswith(process_name):
             return proc.info["pid"]
     return None
+
+
+def find_qdrant_pid():
+    return find_pid("qdrant")
 
 
 def du_mb(path: str):
@@ -54,9 +58,11 @@ def du_mb(path: str):
     return round(total / 1e6, 3)
 
 
-def fetch(storage_dir: str = "") -> dict:
+def fetch(storage_dir: str = "", process_name: str = "qdrant") -> dict:
+    """Recursos do servidor (qdrant ou weaviate). As colunas qdrant_* guardam
+    os valores do processo servidor, qualquer que seja o motor."""
     out = {k: None for k in FIELDS}
-    pid = find_qdrant_pid()
+    pid = find_pid(process_name)
     out["qdrant_pid"] = pid
     out.update(container_stats.fetch(pid) if pid else {})
     if pid:

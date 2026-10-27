@@ -116,6 +116,18 @@ acrescentados:
   unidade estatística (`prova_report.py`), corrigindo a falta de repetições
   da campanha de 72 h.
 
+## 4.2 Weaviate e corpus de PDFs (v8, acréscimo)
+
+- **Weaviate** como terceiro motor (`run_weaviate.py`, `weaviate_ops.py`,
+  `run_weaviate_conditions.sh`), com as condições `w_cleanup`, `w_default` e
+  `w_no_cleanup`. Ele foi escolhido porque, entre os bancos de produção, é o
+  que mais se parece com o `hnswlib`: um único grafo, inserção direta nele,
+  deletados percorridos na busca e reparo local de vizinhos sem reconstrução.
+- **O corpus do v6 como dataset** (`prepare_pdf_dataset.py`,
+  `XG_DATASET=pdfs`), para rodar o mesmo protocolo nos dois conjuntos de
+  dados: o do artigo (GIST) e o RAG real.
+- `run_v8.sh` executa os três motores num dataset, uma configuração por vez.
+
 ## 5. Arquivos
 
 | Novo | Função |

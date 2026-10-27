@@ -35,10 +35,20 @@ COLLECTION = _env("XG_COLLECTION", "xiao_gist")
 # [Xiao] GIST1M: 1.000.000 vetores, 960 dimensões, 1.000 consultas.
 # Fonte: corpus TEXMEX (ftp://ftp.irisa.fr/local/texmex/corpus/gist.tar.gz),
 # a mesma usada pelo script shell/downloadDatasets.sh do MN-RU.
-DATASET_DIR = _env("XG_DATASET_DIR", "./data/datasets/gist")
-BASE_FILE = _env("XG_BASE_FILE", "gist_base.fvecs")
-QUERY_FILE = _env("XG_QUERY_FILE", "gist_query.fvecs")
-GROUNDTRUTH_FILE = _env("XG_GROUNDTRUTH_FILE", "gist_groundtruth.ivecs")
+# XG_DATASET escolhe o conjunto: "gist" (o do artigo) ou "pdfs" (o corpus
+# do v6, gerado por prepare_pdf_dataset.py). As variáveis abaixo podem
+# sobrescrever pasta e nomes de arquivo individualmente.
+DATASET = _env("XG_DATASET", "gist")
+_DS_DEFAULTS = {
+    "gist": ("./data/datasets/gist", "gist_base.fvecs", "gist_query.fvecs", "gist_groundtruth.ivecs"),
+    "pdfs": ("./data/datasets/pdfs", "pdfs_base.fvecs", "pdfs_query.fvecs", "pdfs_groundtruth.ivecs"),
+}
+if DATASET not in _DS_DEFAULTS:
+    raise ValueError(f"XG_DATASET inválido: {DATASET!r} (use gist ou pdfs)")
+DATASET_DIR = _env("XG_DATASET_DIR", _DS_DEFAULTS[DATASET][0])
+BASE_FILE = _env("XG_BASE_FILE", _DS_DEFAULTS[DATASET][1])
+QUERY_FILE = _env("XG_QUERY_FILE", _DS_DEFAULTS[DATASET][2])
+GROUNDTRUTH_FILE = _env("XG_GROUNDTRUTH_FILE", _DS_DEFAULTS[DATASET][3])
 # Usar só os primeiros N vetores (smoke test). 0 = dataset inteiro.
 # Com N < 1.000.000 a verdade exata é recalculada por força bruta.
 N_BASE = _env("XG_N_BASE", 0, int)
@@ -150,4 +160,36 @@ CONDITIONS = {
         "freeze_after_build": True,
         "wait_optimizer": False,
     },
+}
+
+
+# --- Weaviate (v8) ---------------------------------------------------------
+# O Weaviate mantém UM grafo HNSW por shard, insere direto nele (um nó novo
+# por objeto; ids internos nunca são reaproveitados), percorre nós deletados
+# na busca sem devolvê-los (como o hnswlib) e, periodicamente, remove os nós
+# deletados reconectando os vizinhos no próprio grafo (tombstone cleanup,
+# adapters/repos/db/vector/hnsw/delete.go). Não há reconstrução de grafo.
+WEAVIATE_HOST = _env("WEAVIATE_HOST", "127.0.0.1")
+WEAVIATE_HTTP_PORT = _env("WEAVIATE_PORT", 8080, int)
+WEAVIATE_GRPC_PORT = _env("WEAVIATE_GRPC_PORT", 50051, int)
+WEAVIATE_METRICS_PORT = _env("WEAVIATE_METRICS_PORT", 2112, int)
+WEAVIATE_COLLECTION = _env("XG_WEAVIATE_COLLECTION", "XiaoGist")
+WEAVIATE_STORAGE_DIR = _env("WEAVIATE_STORAGE_DIR", "")
+WEAVIATE_BATCH = _env("XG_WEAVIATE_BATCH", 500, int)
+# Tempo máximo esperando a limpeza zerar os tombstones (condição w_cleanup).
+WEAVIATE_CLEANUP_TIMEOUT_S = _env("XG_WEAVIATE_CLEANUP_TIMEOUT_S", 3600, int)
+
+WEAVIATE_CONDITIONS = {
+    # Limpeza a cada 1 s e espera até os tombstones zerarem antes de medir:
+    # cada iteração termina com o grafo reparado pelo próprio Weaviate. É a
+    # condição mais próxima do Xiao (reparo local, sem reconstrução) e a
+    # comparável, iteração a iteração, com o Qdrant `default`.
+    "w_cleanup": {"cleanup_interval_seconds": 1, "wait_cleanup": True},
+    # Padrão do Weaviate (limpeza a cada 300 s), sem esperar: mede o sistema
+    # como ele roda em produção. O resultado depende do ritmo das iterações.
+    "w_default": {"cleanup_interval_seconds": 300, "wait_cleanup": False},
+    # Limpeza praticamente desligada (intervalo de ~3 anos): tombstones se
+    # acumulam no grafo. Análogo ao `frozen` do Qdrant, mas aqui os pontos
+    # reinseridos continuam entrando no grafo.
+    "w_no_cleanup": {"cleanup_interval_seconds": 100_000_000, "wait_cleanup": False},
 }

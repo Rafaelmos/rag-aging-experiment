@@ -13,6 +13,7 @@ reportlab
 
 # v7 (xiao_gist): controle positivo, análise e figuras
 hnswlib
+weaviate-client>=4.10
 pandas
 scipy
 matplotlib

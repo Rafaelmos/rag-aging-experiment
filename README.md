@@ -176,6 +176,57 @@ leva segundos por iteração; cada braço do Qdrant, de 15 a 40 s. São cerca de
 disso, rodar os braços decisivos com o GIST1M completo (§6.3) confirma se o
 resultado se mantém na escala do artigo.
 
+## 4.2 Weaviate e o seu corpus de PDFs (v8)
+
+O mesmo protocolo roda também no **Weaviate** (1.40.2) e no **seu corpus**
+(os 246 PDFs do v6), para comparar três motores em dois datasets.
+
+**Por que o Weaviate** (lido no código, `adapters/repos/db/vector/hnsw/`):
+ele é o banco de produção mais parecido com o `hnswlib` do Xiao.
+
+| | `hnswlib` (Xiao) | Weaviate | Qdrant |
+|---|---|---|---|
+| Grafo | um | um por shard | um por segmento |
+| Inserção | no lugar do deletado | nó novo no mesmo grafo (ids internos nunca reaproveitados) | segmento novo |
+| Deletados na busca | percorridos, não devolvidos | percorridos, não devolvidos | ignorados |
+| Manutenção | nenhuma | limpeza periódica de tombstones que **reconecta vizinhos no próprio grafo**, sem reconstruir | reconstrução de segmentos (com healing) |
+
+**Condições do Weaviate** (`config.WEAVIATE_CONDITIONS`):
+
+| Condição | Configuração | Papel |
+|---|---|---|
+| `w_cleanup` | limpeza a cada 1 s; espera os tombstones zerarem antes de medir | reparo local a cada iteração, o mais próximo do Xiao; comparável ao Qdrant `default` |
+| `w_default` | limpeza a cada 300 s (padrão), sem esperar | o Weaviate como em produção; depende do ritmo |
+| `w_no_cleanup` | limpeza praticamente desligada | tombstones se acumulam; análogo ao `frozen`, mas os pontos novos continuam entrando no grafo |
+
+Métricas próprias (Prometheus do Weaviate): `w_tombstones`,
+`w_vector_index_size` (capacidade do índice, que só cresce porque cada
+reinserção ganha um id interno novo), `w_tombstone_reassign_neighbors_total`,
+memória do runtime Go (`go_heap_inuse_mb`, `go_heap_idle_mb`,
+`go_heap_released_mb`), `proc_resident_mb`, `go_goroutines` e
+`wait_cleanup_s` (custo de manutenção).
+
+**Seu corpus como dataset** (`XG_DATASET=pdfs`): `prepare_pdf_dataset.py`
+extrai os chunks com o código do v6 (350 palavras, sobreposição de 50),
+gera os embeddings MiniLM normalizados e grava `pdfs_base.fvecs`
+(≈5,6 mil × 384), `pdfs_query.fvecs` (as 60 consultas de
+`data/queries.json`) e `pdfs_chunks.jsonl` (chunk → artigo). Com vetores
+normalizados, L2 e cosseno ordenam igual. A verdade exata é calculada por
+força bruta na 1ª execução.
+
+**Como rodar no notebook:**
+
+```bash
+pip install -r requirements.txt
+podman pull cr.weaviate.io/semitechnologies/weaviate:1.40.2
+tmux new -s v8
+./xiao_gist/run_v8.sh DATASET=pdfs 2>&1 | tee -a data/xiao_gist/v8_pdfs.log
+# depois, se quiser, o GIST:
+./xiao_gist/run_v8.sh DATASET=gist N_BASE=100000 ITERATIONS=300 2>&1 | tee -a data/xiao_gist/v8_gist.log
+```
+
+Só o Weaviate: `./xiao_gist/run_weaviate_conditions.sh DATASET=pdfs`.
+
 ## 5. Métricas coletadas
 
 Uma linha por iteração em `iterations.csv` (≈ 130 colunas). As principais:
@@ -362,6 +413,11 @@ xiao_gist/
 ├── hnsw_graph.py       lê o grafo salvo do hnswlib (in-degree zero, BFS)
 ├── run_prova.sh        bancada de teste da hipótese (braços × sementes)
 ├── prova_report.py     relatório da bancada (unidade = execução)
+├── weaviate_ops.py     coleção, carga, delete, busca e métricas do Weaviate
+├── run_weaviate.py     protocolo no Weaviate
+├── run_weaviate_conditions.sh   condições do Weaviate, uma por vez
+├── prepare_pdf_dataset.py       seu corpus de PDFs → formato fvecs
+├── run_v8.sh           três motores × condições num dataset (pdfs ou gist)
 ├── download_gist.sh    baixa o GIST1M
 └── analyze.py          figuras e resumo
 data/xiao_gist/<run>/<condição>/

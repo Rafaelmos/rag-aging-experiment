@@ -32,7 +32,8 @@ import matplotlib.pyplot as plt
 from . import config
 
 COLORS = {"default": "#1f77b4", "no_healing": "#d62728", "no_vacuum": "#ff7f0e",
-          "frozen": "#9467bd", "hnswlib": "#2ca02c"}
+          "frozen": "#9467bd", "hnswlib": "#2ca02c",
+          "w_cleanup": "#8c564b", "w_default": "#e377c2", "w_no_cleanup": "#17becf"}
 
 SUMMARY_METRICS = [
     "unreach_q0", "unreach_q0_rate", "unreach_union", "unreach_ever", "self_miss_rate_top1",
@@ -43,6 +44,8 @@ SUMMARY_METRICS = [
     "qdrant_rss_mb", "jemalloc_allocated_mb", "jemalloc_resident_mb", "jemalloc_retained_mb",
     "container_mem_mb", "container_mem_anon_mb", "container_mem_kernel_mb", "storage_disk_mb",
     "proc_open_mmaps", "proc_threads",
+    "w_tombstones", "w_vector_index_size", "go_heap_inuse_mb", "go_heap_alloc_mb", "proc_resident_mb",
+    "server_rss_mb", "wait_cleanup_s",
 ]
 
 
@@ -158,6 +161,9 @@ def main():
     panel(runs, ["seg_deleted_vectors", "seg_max_deleted_ratio", "seg_total", "seg_points_in_plain",
                  "opt_new_indexing", "opt_new_merge", "opt_new_vacuum", "opt_new_cancelled"],
           "fig_index_state.png", "Estado do índice e otimizador", out)
+    panel(runs, ["w_tombstones", "w_vector_index_size", "go_heap_inuse_mb", "go_heap_idle_mb",
+                 "proc_resident_mb", "server_rss_mb", "go_goroutines", "wait_cleanup_s"],
+          "fig_weaviate.png", "Weaviate: tombstones, índice e memória do processo (Go)", out)
     panel(runs, ["qdrant_rss_mb", "jemalloc_allocated_mb", "jemalloc_resident_mb", "jemalloc_retained_mb",
                  "container_mem_mb", "container_mem_anon_mb", "container_mem_kernel_mb", "storage_disk_mb",
                  "proc_open_mmaps"], "fig_resources.png", "Recursos", out)
