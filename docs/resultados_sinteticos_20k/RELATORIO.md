@@ -101,3 +101,57 @@ Para valer como resultado, falta repetir no GIST, com mais sementes e o
   métrica e configuração (horizontes de 50 e 150 iterações);
 - `fig_*.png`: figuras geradas por `python -m xiao_gist.analyze`;
 - `<configuração>/iterations.csv`: dados brutos por iteração.
+
+---
+
+# Acréscimo: Weaviate 1.40.2 (mesmos dados, mesma semente, 150 iterações)
+
+Mesma sequência de deleções das rodadas acima (semente 42), então os oito
+braços são diretamente comparáveis. Tabela completa em `resumo_motores.csv`;
+figuras em `fig_weaviate.png` e nas demais `fig_*.png` (agora com os três
+braços do Weaviate).
+
+| Braço | Inalcançáveis (fim / máx.) | recall@100 (fim / mín.) | recall@10 (fim / mín.) | p99 (ms, início → fim) | RSS do servidor (MB, início → fim / máx.) |
+|---|---|---|---|---|---|
+| `hnswlib` (Xiao) | 268 / 292 | 0,9954 / 0,9949 | 0,999 / 0,999 | — | 270 → 270 |
+| Qdrant `default` | 3 / 34 | 0,9999 / 0,9994 | 1,000 / 1,000 | 10,8 → 8,3 | 286 → 293 / 470 |
+| Qdrant `frozen` (50 it) | 966 / 1.315 | 0,9455 / 0,936 | 0,953 / 0,942 | 7,9 → 12,2 | 333 → 651 / 697 |
+| **Weaviate `w_cleanup`** | **204 / 404** | 0,9974 / 0,994 | 0,998 / 0,995 | 14,4 → 13,3 | 537 → 650 / 724 |
+| **Weaviate `w_default`** | **6.253 / 8.116** | **0,9751 / 0,9545** | **0,977 / 0,954** | 18,5 → 21,7 | 666 → 974 / 1.225 |
+| Weaviate `w_no_cleanup` | 48 / 51 | 0,9994 / 0,9994 | 1,000 / 1,000 | 18,8 → **54,2** | 669 → **1.820** / 1.965 |
+
+## Leitura
+
+1. **O Weaviate reproduz o fenômeno do Xiao com a manutenção ligada.** Em
+   `w_cleanup` (limpeza a cada iteração), os inalcançáveis só crescem
+   (nenhum se recupera) e passam do `hnswlib`. Em `w_default` (o Weaviate
+   como vem), chegam a 40 % dos pontos, e o **recall@10 cai para 0,954**, a
+   métrica que importa para o RAG.
+2. **Quem quebra o grafo é a limpeza.** Em `w_no_cleanup`, com até ~150 mil
+   tombstones, o grafo continua conectado (~50 inalcançáveis), porque a busca
+   atravessa os nós deletados. Em `w_default`, os saltos (44 → 4.788 e
+   4.843 → 8.069) acontecem exatamente nos ciclos de limpeza que processam
+   ~50 mil tombstones de uma vez. É o mesmo tipo de operação que o Xiao aponta
+   como causa: reparo local de vizinhos sem reconstruir o grafo.
+3. **Sem limpeza, a degradação muda de lugar.** `w_no_cleanup` preserva o
+   recall, mas a latência p99 triplica (18,8 → 54,2 ms), o RSS quase triplica
+   (669 → 1.820 MB) e o tempo de update por ponto dobra: envelhecimento
+   clássico de recurso e desempenho.
+4. **O índice do Weaviate só cresce.** Cada reinserção ganha um id interno
+   novo; a capacidade do índice (`w_vector_index_size`) foi de 21.971 para
+   204.603 (~10×) em todos os braços do Weaviate.
+5. **Contraste com o Qdrant.** Na mesma carga, o Qdrant com manutenção ligada
+   não degradou em nada. A diferença coerente com o código dos dois: o Qdrant
+   repara o grafo **dentro de uma reconstrução de segmento**; o Weaviate
+   repara **no lugar**, no grafo vivo.
+
+## Ressalvas
+
+- Dados sintéticos, 20 mil pontos, uma semente, 4 CPUs, ef_construct 200.
+- Carga muito agressiva: 5 % do corpus a cada ~7 s. Em `w_default`, cada
+  ciclo de limpeza (300 s) encontrava mais tombstones que pontos vivos
+  (~2,5×). O tamanho do efeito depende da razão churn / intervalo de limpeza;
+  em produção, com churn menor, ele deve ser menor.
+- A queda de recall em `w_cleanup` oscila entre iterações (0,994 ↔ 0,999),
+  o que indica variabilidade da busca, não só degradação.
+- Falta confirmar no GIST e no corpus real de PDFs (`./xiao_gist/run_v8.sh`).
