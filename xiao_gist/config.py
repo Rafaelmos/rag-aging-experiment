@@ -192,4 +192,9 @@ WEAVIATE_CONDITIONS = {
     # acumulam no grafo. Análogo ao `frozen` do Qdrant, mas aqui os pontos
     # reinseridos continuam entrando no grafo.
     "w_no_cleanup": {"cleanup_interval_seconds": 100_000_000, "wait_cleanup": False},
+    # Controle (equivalente ao C1 do v6): Weaviate padrão, mesmas medições e
+    # mesmo número de iterações, mas SEM deletar nem reinserir nada. Separa o
+    # efeito do churn do efeito de só manter o processo rodando e respondendo
+    # consultas (GC do Go, caches, compactação). Compare com w_default.
+    "w_control": {"cleanup_interval_seconds": 300, "wait_cleanup": False, "no_churn": True},
 }

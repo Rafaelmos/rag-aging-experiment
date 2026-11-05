@@ -33,7 +33,8 @@ from . import config
 
 COLORS = {"default": "#1f77b4", "no_healing": "#d62728", "no_vacuum": "#ff7f0e",
           "frozen": "#9467bd", "hnswlib": "#2ca02c",
-          "w_cleanup": "#8c564b", "w_default": "#e377c2", "w_no_cleanup": "#17becf"}
+          "w_cleanup": "#8c564b", "w_default": "#e377c2", "w_no_cleanup": "#17becf",
+          "w_control": "#7f7f7f"}
 
 SUMMARY_METRICS = [
     "unreach_q0", "unreach_q0_rate", "unreach_union", "unreach_ever", "self_miss_rate_top1",

@@ -242,20 +242,23 @@ def main():
     try:
         for it in range(start, args.iterations + 1):
             ts, iso = now()
+            no_churn = cond.get("no_churn", False)
             pool = np.flatnonzero(available)
-            n_del = min(n_del_target, len(pool))
-            if n_del == 0:
+            n_del = 0 if no_churn else min(n_del_target, len(pool))
+            if n_del == 0 and not no_churn:
                 break
-            sel = rng.choice(pool, size=n_del, replace=False)
-            old_ids = cur_id[sel]
-            new_ids = np.where(old_ids < n, old_ids + n, old_ids - n)
-            t0 = time.perf_counter()
-            W.delete(c, old_ids)
-            delete_s = time.perf_counter() - t0
-            t0 = time.perf_counter()
-            W.insert(c, new_ids, ds.base[sel])
-            insert_s = time.perf_counter() - t0
-            cur_id[sel] = new_ids
+            delete_s = insert_s = None
+            if not no_churn:
+                sel = rng.choice(pool, size=n_del, replace=False)
+                old_ids = cur_id[sel]
+                new_ids = np.where(old_ids < n, old_ids + n, old_ids - n)
+                t0 = time.perf_counter()
+                W.delete(c, old_ids)
+                delete_s = time.perf_counter() - t0
+                t0 = time.perf_counter()
+                W.insert(c, new_ids, ds.base[sel])
+                insert_s = time.perf_counter() - t0
+                cur_id[sel] = new_ids
             tomb_before = W.metrics().get("w_tombstones")
             wait_s, wait_ok = 0.0, None
             if cond["wait_cleanup"]:
@@ -264,14 +267,16 @@ def main():
             available[uq0] = False
             te, isoe = now()
             row.update({
-                "iteration": it, "phase": "churn", "engine": "weaviate", "condition": args.condition,
+                "iteration": it, "phase": "control" if no_churn else "churn", "engine": "weaviate",
+                "condition": args.condition,
                 "ts_start_iso": iso, "ts_start_epoch": ts, "ts_end_iso": isoe, "ts_end_epoch": te,
                 "iter_wall_s": round(te - ts, 3), "n_total": n, "n_deleted": n_del,
                 "n_available_pool": int(available.sum()),
-                "delete_s": round(delete_s, 4), "insert_s": round(insert_s, 4),
-                "delete_ms_per_point": round(delete_s / n_del * 1000, 5),
-                "insert_ms_per_point": round(insert_s / n_del * 1000, 5),
-                "update_ms_per_point": round((delete_s + insert_s) / n_del * 1000, 5),
+                "delete_s": None if no_churn else round(delete_s, 4),
+                "insert_s": None if no_churn else round(insert_s, 4),
+                "delete_ms_per_point": None if no_churn else round(delete_s / n_del * 1000, 5),
+                "insert_ms_per_point": None if no_churn else round(insert_s / n_del * 1000, 5),
+                "update_ms_per_point": None if no_churn else round((delete_s + insert_s) / n_del * 1000, 5),
                 "wait_cleanup_s": round(wait_s, 3), "wait_cleanup_ok": wait_ok,
                 "tombstones_before_measure": tomb_before,
             })

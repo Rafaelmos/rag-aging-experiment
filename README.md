@@ -178,6 +178,8 @@ resultado se mantém na escala do artigo.
 
 ## 4.2 Weaviate e o seu corpus de PDFs (v8)
 
+> Estado atual e instruções de automação: [`docs/ESTADO_ATUAL.md`](docs/ESTADO_ATUAL.md).
+
 O mesmo protocolo roda também no **Weaviate** (1.40.2) e no **seu corpus**
 (os 246 PDFs do v6), para comparar três motores em dois datasets.
 
@@ -198,6 +200,7 @@ ele é o banco de produção mais parecido com o `hnswlib` do Xiao.
 | `w_cleanup` | limpeza a cada 1 s; espera os tombstones zerarem antes de medir | reparo local a cada iteração, o mais próximo do Xiao; comparável ao Qdrant `default` |
 | `w_default` | limpeza a cada 300 s (padrão), sem esperar | o Weaviate como em produção; depende do ritmo |
 | `w_no_cleanup` | limpeza praticamente desligada | tombstones se acumulam; análogo ao `frozen`, mas os pontos novos continuam entrando no grafo |
+| `w_control` | padrão (300 s), **sem churn** | controle: separa o efeito do churn do efeito de só manter o processo rodando (equivale ao C1 do v6) |
 
 Métricas próprias (Prometheus do Weaviate): `w_tombstones`,
 `w_vector_index_size` (capacidade do índice, que só cresce porque cada
