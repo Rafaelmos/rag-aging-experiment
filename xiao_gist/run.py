@@ -67,6 +67,10 @@ class CsvLog:
         self.f.flush()
         os.fsync(self.f.fileno())
 
+    def close(self):
+        if not self.f.closed:
+            self.f.close()
+
 
 def parse_args():
     p = argparse.ArgumentParser(description="Protocolo de Xiao et al. no Qdrant (GIST1M)")

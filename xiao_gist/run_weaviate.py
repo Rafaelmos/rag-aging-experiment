@@ -287,6 +287,8 @@ def main():
                   f"index_size={row.get('w_vector_index_size')}  wall={row['iter_wall_s']}s", flush=True)
     finally:
         c.close()
+        it_log.close()
+        ef_log.close()
 
 
 if __name__ == "__main__":
