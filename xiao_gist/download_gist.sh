@@ -13,10 +13,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${1:-$ROOT/data/datasets/gist}"
 mkdir -p "$DEST"
 cd "$DEST"
-URL="ftp://ftp.irisa.fr/local/texmex/corpus/gist.tar.gz"
+URL="${GIST_URL:-ftp://ftp.irisa.fr/local/texmex/corpus/gist.tar.gz}"
 if [[ ! -f gist_base.fvecs ]]; then
   echo "baixando $URL (~2,6 GB compactado)..."
-  wget -c "$URL" -O gist.tar.gz
+  # curl em vez de wget: o wget2 do Fedora não suporta FTP
+  # ("Failed to parse URI ftp://..."). -C - retoma download interrompido.
+  curl -fL -C - --retry 5 -o gist.tar.gz "$URL" || {
+    echo "ERRO no download. Baixe gist.tar.gz por outro meio (navegador, outra rede)"
+    echo "e coloque em $DEST, depois rode este script de novo."
+    exit 1
+  }
   tar -xzf gist.tar.gz --strip-components=1
 fi
 PYTHONPATH="$ROOT" python - <<'PY'
