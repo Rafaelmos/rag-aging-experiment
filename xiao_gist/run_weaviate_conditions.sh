@@ -19,6 +19,7 @@
 #      WEAVIATE_BIN=weaviate
 #      STORAGE_ROOT=$HOME/servicos/weaviate-xiao
 #      RESUME=0
+#      DURATION_H=0         >0: roda por este número de horas (ignora ITERATIONS)
 # ============================================================================
 set -u
 DATASET=gist
@@ -31,6 +32,7 @@ WEAVIATE_IMAGE=cr.weaviate.io/semitechnologies/weaviate:1.40.2
 WEAVIATE_BIN=weaviate
 STORAGE_ROOT="$HOME/servicos/weaviate-xiao"
 RESUME=0
+DURATION_H=0
 for arg in "$@"; do
   case "$arg" in
     DATASET=*) DATASET="${arg#*=}" ;;
@@ -43,6 +45,7 @@ for arg in "$@"; do
     WEAVIATE_BIN=*) WEAVIATE_BIN="${arg#*=}" ;;
     STORAGE_ROOT=*) STORAGE_ROOT="${arg#*=}" ;;
     RESUME=*) RESUME="${arg#*=}" ;;
+    DURATION_H=*) DURATION_H="${arg#*=}" ;;
     -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
@@ -122,6 +125,8 @@ for cond in $CONDITIONS; do
   start_weaviate "$cond" "$storage"
   extra=()
   [[ "$RESUME" == "1" ]] && extra+=(--resume)
+  # com duração definida, o limite de iterações vira só um teto de segurança
+  [[ "$DURATION_H" != "0" ]] && extra+=(--duration-hours "$DURATION_H") && ITERATIONS=100000000
   WEAVIATE_STORAGE_DIR="$storage" python -m xiao_gist.run_weaviate \
     --condition "$cond" --run-name "$NAME" --iterations "$ITERATIONS" --n-base "$N_BASE" ${extra[@]+"${extra[@]}"} \
     || echo "[aviso] $cond terminou com erro; use RESUME=1 para continuar."

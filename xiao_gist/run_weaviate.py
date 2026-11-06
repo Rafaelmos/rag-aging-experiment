@@ -160,6 +160,9 @@ def main():
     ap.add_argument("--n-base", type=int, default=config.N_BASE)
     ap.add_argument("--n-queries", type=int, default=config.N_QUERIES)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--duration-hours", type=float, default=0.0,
+                    help="parar após este tempo desde o início da execução (0 = só pelo nº de iterações). "
+                         "Na retomada, conta a partir do início original, incluindo o tempo parado.")
     args = ap.parse_args()
     cond = config.WEAVIATE_CONDITIONS[args.condition]
 
@@ -187,6 +190,7 @@ def main():
 
     def save(it):
         np.savez_compressed(ckpt + ".tmp.npz", iteration=it, cur_id=cur_id, available=available,
+                            run_start_epoch=run_start,
                             prev_unreach=prev_unreach, ever_unreach=ever_unreach,
                             rng_state=json.dumps(rng.bit_generator.state),
                             rng_measure_state=json.dumps(rng_measure.bit_generator.state))
@@ -205,6 +209,7 @@ def main():
     if args.resume and os.path.exists(ckpt):
         ck = np.load(ckpt)
         start = int(ck["iteration"]) + 1
+        run_start = float(ck["run_start_epoch"]) if "run_start_epoch" in ck else time.time()
         cur_id, available = ck["cur_id"].copy(), ck["available"].copy()
         prev_unreach, ever_unreach = ck["prev_unreach"].copy(), ck["ever_unreach"].copy()
         rng.bit_generator.state = json.loads(str(ck["rng_state"]))
@@ -215,6 +220,8 @@ def main():
         with open(os.path.join(out_dir, "run_metadata_resume.json"), "w") as f:
             json.dump(meta, f, indent=2, default=str)
     else:
+        run_start = time.time()
+        meta["duration_hours_requested"] = args.duration_hours or None
         meta["collection_config"] = W.create_collection(c, args.condition)
         t0 = time.time()
         W.insert(c, np.arange(n), ds.base)
@@ -239,13 +246,19 @@ def main():
         start = 1
 
     n_del_target = int(n * config.DELETE_FRACTION)
+    done_reason = "iterations"
+    last_it = start - 1
     try:
         for it in range(start, args.iterations + 1):
+            if args.duration_hours and time.time() - run_start >= args.duration_hours * 3600:
+                done_reason = "duration"
+                break
             ts, iso = now()
             no_churn = cond.get("no_churn", False)
             pool = np.flatnonzero(available)
             n_del = 0 if no_churn else min(n_del_target, len(pool))
             if n_del == 0 and not no_churn:
+                done_reason = "pool_exhausted"
                 break
             delete_s = insert_s = None
             if not no_churn:
@@ -282,9 +295,18 @@ def main():
             })
             it_log.write(row)
             save(it)
-            print(f"[weaviate] it {it}/{args.iterations}  recall@{config.RECALL_K}={row.get(f'recall_at_{config.RECALL_K}')}  "
+            last_it = it
+            print(f"[weaviate] it {it}{'' if args.duration_hours else '/' + str(args.iterations)}  t={(time.time() - run_start) / 3600:.2f}h  recall@{config.RECALL_K}={row.get(f'recall_at_{config.RECALL_K}')}  "
                   f"unreach_q0={row['unreach_q0']}  tombstones={row.get('w_tombstones')}  "
                   f"index_size={row.get('w_vector_index_size')}  wall={row['iter_wall_s']}s", flush=True)
+        # marca de conclusão: scripts de automação usam para saber se a
+        # condição terminou ou precisa ser retomada
+        with open(os.path.join(out_dir, "done.json"), "w") as f:
+            json.dump({"reason": done_reason, "last_iteration": last_it,
+                       "elapsed_hours": round((time.time() - run_start) / 3600, 3),
+                       "finished_at": datetime.now(timezone.utc).isoformat()}, f, indent=2)
+        print(f"[weaviate] concluído: {done_reason}, última iteração {last_it}, "
+              f"{(time.time() - run_start) / 3600:.2f} h", flush=True)
     finally:
         c.close()
         it_log.close()
