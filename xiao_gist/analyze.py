@@ -36,6 +36,8 @@ COLORS = {"default": "#1f77b4", "no_healing": "#d62728", "no_vacuum": "#ff7f0e",
           "w_cleanup": "#8c564b", "w_default": "#e377c2", "w_no_cleanup": "#17becf",
           "w_control": "#7f7f7f"}
 
+THEIL_SEN_MAX_POINTS = 5000  # limite de pontos para a inclinação de Theil-Sen
+
 SUMMARY_METRICS = [
     "unreach_q0", "unreach_q0_rate", "unreach_union", "unreach_ever", "self_miss_rate_top1",
     "struct_unreach_bfs", "struct_unreach_indeg0",
@@ -122,7 +124,10 @@ def summary(runs):
             last = d[m].dropna().iloc[-1]
             slope = tau = p = np.nan
             if len(s) >= 6 and s[m].std() > 0:
-                slope = stats.theilslopes(s[m], s.iteration)[0] * 1000
+                # Theil-Sen é O(n²) em memória: com dezenas de milhares de iterações
+                # (runs por tempo) estoura a RAM. Usa uma amostra igualmente espaçada.
+                ss = s.iloc[np.linspace(0, len(s) - 1, min(len(s), THEIL_SEN_MAX_POINTS)).astype(int)]
+                slope = stats.theilslopes(ss[m], ss.iteration)[0] * 1000
                 r = stats.kendalltau(s.iteration, s[m])
                 tau, p = r.statistic, r.pvalue
             rows.append({
