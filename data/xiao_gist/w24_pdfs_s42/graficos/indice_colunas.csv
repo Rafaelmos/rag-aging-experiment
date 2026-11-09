@@ -1,0 +1,85 @@
+coluna,grupo,descricao,w_default,w_control
+iter_wall_s,Tempo e carga,Duração da iteração (s),dados,dados
+n_total,Tempo e carga,Pontos no índice (N),constante,constante
+n_deleted,Tempo e carga,Pontos deletados/reinseridos na iteração,dados,constante
+n_available_pool,Tempo e carga,Pontos elegíveis para deleção,dados,constante
+delete_s,Tempo e carga,Tempo total de deleção (s),dados,vazia
+insert_s,Tempo e carga,Tempo total de inserção (s),dados,vazia
+delete_ms_per_point,Tempo e carga,Deleção por ponto (ms),dados,vazia
+insert_ms_per_point,Tempo e carga,Inserção por ponto (ms),dados,vazia
+update_ms_per_point,Tempo e carga,Update por ponto (ms),dados,vazia
+wait_cleanup_s,Tempo e carga,Espera pela limpeza (s),constante,constante
+wait_cleanup_ok,Tempo e carga,Limpeza concluída na espera,vazia,vazia
+tombstones_before_measure,Tempo e carga,Tombstones antes de medir,dados,constante
+measure_s,Tempo e carga,Tempo de medição (s),dados,dados
+recall_at_1,Qualidade de busca,recall@1,constante,constante
+recall_at_10,Qualidade de busca,recall@10 (o que o RAG usa),dados,constante
+recall_at_100,Qualidade de busca,recall@100,dados,constante
+query_time_avg_ms,Latência,Tempo médio de consulta (ms),dados,dados
+query_time_total_s,Latência,Tempo total das consultas (s),dados,dados
+lat_n,Latência,Consultas medidas,constante,constante
+lat_mean_ms,Latência,Latência média (ms),dados,dados
+lat_p50_ms,Latência,Latência p50 (ms),dados,dados
+lat_p95_ms,Latência,Latência p95 (ms),dados,dados
+lat_p99_ms,Latência,Latência p99 (ms),dados,dados
+lat_max_ms,Latência,Latência máxima (ms),dados,dados
+reach_s,Alcançabilidade,Tempo da medição de alcance (s),dados,dados
+reach_queries,Alcançabilidade,Consultas de alcance,constante,constante
+unreach_q0,Alcançabilidade,Inalcançáveis (consulta 0),dados,constante
+unreach_q0_rate,Alcançabilidade,Taxa de inalcançáveis (consulta 0),dados,constante
+unreach_union,Alcançabilidade,Inalcançáveis (união de 5 consultas),constante,constante
+unreach_union_rate,Alcançabilidade,Taxa de inalcançáveis (união),constante,constante
+reach_found_min,Alcançabilidade,Pontos encontrados (mín.),dados,constante
+reach_found_max,Alcançabilidade,Pontos encontrados (máx.),constante,constante
+unreach_new,Alcançabilidade,Novos inalcançáveis,dados,constante
+unreach_recovered,Alcançabilidade,Inalcançáveis recuperados,dados,constante
+unreach_persistent,Alcançabilidade,Inalcançáveis persistentes,constante,constante
+unreach_ever,Alcançabilidade,Já inalcançáveis alguma vez (acumulado),dados,constante
+self_n,Qualidade de busca,Auto-busca: amostra,constante,constante
+self_miss_top1,Qualidade de busca,Auto-busca: falhas top-1,constante,constante
+self_miss_rate_top1,Qualidade de busca,Auto-busca: taxa de falha top-1,constante,constante
+self_miss_top10,Qualidade de busca,Auto-busca: falhas top-10,constante,constante
+self_dup_hits,Qualidade de busca,Auto-busca: duplicatas,constante,constante
+self_s,Qualidade de busca,Auto-busca: tempo (s),dados,dados
+coll_points,Weaviate,Objetos na coleção (cliente),constante,constante
+w_tombstones,Weaviate,Tombstones pendentes,dados,constante
+w_vector_index_size,Weaviate,Capacidade do índice HNSW,dados,constante
+w_vector_index_operations,Weaviate,Operações no índice,dados,constante
+w_tombstone_cleaned_total,Weaviate,Tombstones limpos (acumulado),dados,constante
+w_tombstone_reassign_neighbors_total,Weaviate,Reatribuições de vizinhos (acumulado),dados,constante
+w_tombstone_delete_list_size,Weaviate,Lista de deleção,dados,constante
+w_tombstone_cleanup_threads,Weaviate,Threads de limpeza,dados,constante
+w_maintenance_ms,Weaviate,Tempo de manutenção (ms),dados,constante
+go_heap_objects,Memória do Go,Objetos no heap,dados,dados
+go_heap_alloc_mb,Memória do Go,Heap alocado (MB),dados,dados
+go_heap_inuse_mb,Memória do Go,Heap em uso (MB),dados,dados
+go_heap_idle_mb,Memória do Go,Heap ocioso (MB),dados,dados
+go_heap_released_mb,Memória do Go,Heap devolvido ao SO (MB),dados,dados
+go_sys_mb,Memória do Go,Memória obtida do SO (MB),dados,dados
+go_goroutines,Memória do Go,Goroutines,dados,dados
+go_gc_count,Memória do Go,Ciclos de GC (acumulado),dados,dados
+proc_resident_mb,Processo do Weaviate,"Memória residente (Prometheus, MB)",dados,dados
+proc_open_fds,Processo do Weaviate,Descritores abertos (Prometheus),dados,dados
+w_object_count,Weaviate,Objetos (Prometheus),dados,constante
+container_mem_mb,Container (sessão inteira no modo binário),mem mb,dados,dados
+container_mem_anon_mb,Container (sessão inteira no modo binário),mem anon mb,dados,dados
+container_mem_file_mb,Container (sessão inteira no modo binário),mem file mb,dados,dados
+container_mem_kernel_mb,Container (sessão inteira no modo binário),mem kernel mb,dados,dados
+container_slab_reclaimable_mb,Container (sessão inteira no modo binário),slab reclaimable mb,dados,dados
+container_slab_unreclaimable_mb,Container (sessão inteira no modo binário),slab unreclaimable mb,dados,dados
+container_sock_mb,Container (sessão inteira no modo binário),sock mb,dados,dados
+container_pagetables_mb,Container (sessão inteira no modo binário),pagetables mb,dados,dados
+container_cpu_s,Container (sessão inteira no modo binário),cpu s,dados,dados
+container_io_read_mb,Container (sessão inteira no modo binário),io read mb,dados,constante
+container_io_write_mb,Container (sessão inteira no modo binário),io write mb,dados,dados
+server_rss_mb,Processo do Weaviate,RSS do servidor (MB),dados,dados
+server_vms_mb,Processo do Weaviate,Memória virtual do servidor (MB),dados,dados
+server_threads,Processo do Weaviate,Threads do servidor,dados,dados
+server_open_files,Processo do Weaviate,Arquivos abertos do servidor,dados,dados
+host_cpu_pct,Host e cliente,CPU do host (%),dados,dados
+host_mem_used_pct,Host e cliente,Memória do host usada (%),dados,dados
+host_swap_used_mb,Host e cliente,Swap usada (MB),constante,constante
+host_load1,Host e cliente,Load average 1 min,dados,dados
+storage_disk_mb,Weaviate,Disco do storage (MB),dados,dados
+client_rss_mb,Host e cliente,RSS do cliente Python (MB),dados,dados
+metrics_error,Host e cliente,Erro na coleta de métricas,vazia,vazia
