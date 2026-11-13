@@ -40,7 +40,8 @@ def create_collection(c: QdrantClient, dim: int, condition: str, recreate: bool 
         # 1 KB: indexa praticamente todo segmento, para que (quase) todos os
         # pontos vivam num grafo HNSW, como no hnswlib. Pontos em segmento
         # "plain" são achados por força bruta e nunca ficariam inalcançáveis.
-        indexing_threshold=config.INDEXING_THRESHOLD_KB,
+        # a condição pode trocar o limiar (q_default_thr10k usa o padrão do Qdrant)
+        indexing_threshold=cond.get("indexing_threshold_kb", config.INDEXING_THRESHOLD_KB),
         default_segment_number=config.DEFAULT_SEGMENT_NUMBER,
     )
     c.create_collection(

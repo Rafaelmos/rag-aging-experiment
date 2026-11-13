@@ -184,6 +184,16 @@ CONDITIONS["q_control"] = {
     "wait_optimizer": False,
     "no_churn": True,
 }
+# SUPORTE (experimento 10): igual ao q_default, mas com o limiar de indexação
+# PADRÃO do Qdrant (10.000 KB). Neste corpus, o Qdrant provavelmente não
+# constrói grafo HNSW nenhum e faz só busca exata; serve para conferir por que
+# o limiar é forçado a 1 KB nos outros cenários.
+CONDITIONS["q_default_thr10k"] = {
+    "optimizers": {"deleted_threshold": 0.2, "vacuum_min_vector_number": 1000},
+    "server_env": {},
+    "wait_optimizer": False,
+    "indexing_threshold_kb": 10000,
+}
 
 
 # --- Weaviate (v8) ---------------------------------------------------------

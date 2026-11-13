@@ -7,6 +7,9 @@
 #    q_default   Qdrant padrão COM churn (5 % dos chunks por iteração),
 #                sem esperar o otimizador antes de medir (como o w_default)
 #    q_control   Qdrant padrão SEM churn (mesmas medições; como o w_control)
+#    q_default_thr10k   SUPORTE: igual ao q_default, mas com o limiar de
+#                indexação padrão do Qdrant (10.000 KB); rode à parte com
+#                SCENARIOS=q_default_thr10k
 #
 #  Igual ao w24: dataset (6.990 chunks, 60 consultas), semente, sorteio das
 #  deleções, ids alternando entre i e i+N, M = 32, ef de construção = 600,
@@ -19,6 +22,7 @@
 #      ./xiao_gist/run_q24.sh
 #      ./xiao_gist/run_q24.sh DURATION_H=0.2 NAME=q_teste            # ensaio curto
 #      ./xiao_gist/run_q24.sh SCENARIOS="q_control" NAME=q24_pdfs_s42  # só um cenário
+#      ./xiao_gist/run_q24.sh SCENARIOS=q_default_thr10k                # experimento de suporte
 #
 #  OPÇÕES
 #      SCENARIOS="q_default q_control"   DURATION_H=24   SEED=42
@@ -52,7 +56,7 @@ for arg in "$@"; do
     STORAGE_ROOT=*) STORAGE_ROOT="${arg#*=}" ;;
     MAX_RETRIES=*) MAX_RETRIES="${arg#*=}" ;;
     WEAVIATE_RUN=*) WEAVIATE_RUN="${arg#*=}" ;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
