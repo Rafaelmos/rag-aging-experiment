@@ -18,6 +18,13 @@ Serve para os dois datasets:
 Uso:
     python -m xiao_gist.run_weaviate --condition w_cleanup --run-name gist_w
     python -m xiao_gist.run_weaviate --condition w_cleanup --run-name gist_w --resume
+
+Execução em fases (experimento de rejuvenescimento, ver run_rejuv.sh):
+    --segment-hours H   roda H horas contadas do início DESTA fase
+    --phase-label X     grava X na coluna `phase` das iterações desta fase
+    --no-churn          só mede (sem deletar nem reinserir), em qualquer condição
+    --rebuild           na retomada, apaga a coleção e recarrega os N pontos
+                        atuais antes de continuar (rejuvenescimento por reconstrução)
 """
 from __future__ import annotations
 
@@ -163,7 +170,19 @@ def main():
     ap.add_argument("--duration-hours", type=float, default=0.0,
                     help="parar após este tempo desde o início da execução (0 = só pelo nº de iterações). "
                          "Na retomada, conta a partir do início original, incluindo o tempo parado.")
+    ap.add_argument("--segment-hours", type=float, default=0.0,
+                    help="parar após este tempo desde o início desta fase (ver --phase-label). "
+                         "Se a fase for retomada após uma queda, conta do início original da fase.")
+    ap.add_argument("--phase-label", default="",
+                    help="rótulo gravado na coluna `phase` das iterações desta fase")
+    ap.add_argument("--no-churn", action="store_true",
+                    help="só mede, sem deletar nem reinserir (observação após o rejuvenescimento)")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="na retomada, apaga a coleção e recarrega os pontos atuais antes de continuar; "
+                         "exige --resume e --phase-label")
     args = ap.parse_args()
+    if args.rebuild and not (args.resume and args.phase_label):
+        ap.error("--rebuild exige --resume e --phase-label")
     cond = config.WEAVIATE_CONDITIONS[args.condition]
 
     out_dir = os.path.join(config.OUTPUT_ROOT, args.run_name, args.condition)
@@ -191,6 +210,7 @@ def main():
     def save(it):
         np.savez_compressed(ckpt + ".tmp.npz", iteration=it, cur_id=cur_id, available=available,
                             run_start_epoch=run_start,
+                            segment_label=args.phase_label, segment_start_epoch=seg_start,
                             prev_unreach=prev_unreach, ever_unreach=ever_unreach,
                             rng_state=json.dumps(rng.bit_generator.state),
                             rng_measure_state=json.dumps(rng_measure.bit_generator.state))
@@ -207,20 +227,48 @@ def main():
         meta["server"] = {"error": str(exc)}
 
     if args.resume and os.path.exists(ckpt):
-        ck = np.load(ckpt)
+        with np.load(ckpt, allow_pickle=False) as _f:  # lê tudo e fecha o arquivo antes de regravá-lo
+            ck = {k: _f[k] for k in _f.files}
         start = int(ck["iteration"]) + 1
         run_start = float(ck["run_start_epoch"]) if "run_start_epoch" in ck else time.time()
         cur_id, available = ck["cur_id"].copy(), ck["available"].copy()
         prev_unreach, ever_unreach = ck["prev_unreach"].copy(), ck["ever_unreach"].copy()
         rng.bit_generator.state = json.loads(str(ck["rng_state"]))
         rng_measure.bit_generator.state = json.loads(str(ck["rng_measure_state"]))
-        rec = reconcile(c, cur_id, ds.base)
-        print(f"[weaviate] retomando na iteração {start} {rec}")
+        # mesma fase do checkpoint = retomada após queda: mantém o relógio da
+        # fase e não repete a reconstrução. Fase nova: relógio começa agora.
+        same_phase = "segment_label" in ck and str(ck["segment_label"]) == args.phase_label
+        seg_start = float(ck["segment_start_epoch"]) if same_phase else None
+        if args.rebuild and not same_phase:
+            before = W.metrics()
+            t0 = time.time()
+            W.create_collection(c, args.condition)  # apaga a coleção existente e cria outra vazia
+            W.insert(c, cur_id, ds.base)            # mesmos vetores e mesmos ids do checkpoint
+            rec = {"rebuilt": True, "rebuild_s": round(time.time() - t0, 2),
+                   "index_size_before": before.get("w_vector_index_size"),
+                   "resident_mb_before": before.get("proc_resident_mb")}
+        else:
+            rec = reconcile(c, cur_id, ds.base)
+        if seg_start is None:
+            # fase nova: o relógio começa agora (depois da reconstrução) e o
+            # início da fase vai já para o checkpoint
+            seg_start = time.time()
+            save(start - 1)
+        if not same_phase and args.phase_label:
+            after = W.metrics()
+            with open(os.path.join(out_dir, "phase_events.jsonl"), "a") as f:
+                f.write(json.dumps({"phase": args.phase_label, "first_iteration": start,
+                                    "at": datetime.now(timezone.utc).isoformat(), "epoch": time.time(),
+                                    "no_churn": args.no_churn, "segment_hours": args.segment_hours, **rec,
+                                    "index_size_at_start": after.get("w_vector_index_size"),
+                                    "resident_mb_at_start": after.get("proc_resident_mb"),
+                                    "object_count_at_start": W.count(c)}, default=str) + "\n")
+        print(f"[weaviate] retomando na iteração {start} fase={args.phase_label or '-'} {rec}")
         meta["resumed"] = {"iteration": start, **rec, "at": datetime.now(timezone.utc).isoformat()}
         with open(os.path.join(out_dir, "run_metadata_resume.json"), "w") as f:
             json.dump(meta, f, indent=2, default=str)
     else:
-        run_start = time.time()
+        run_start = seg_start = time.time()
         meta["duration_hours_requested"] = args.duration_hours or None
         meta["collection_config"] = W.create_collection(c, args.condition)
         t0 = time.time()
@@ -253,8 +301,11 @@ def main():
             if args.duration_hours and time.time() - run_start >= args.duration_hours * 3600:
                 done_reason = "duration"
                 break
+            if args.segment_hours and time.time() - seg_start >= args.segment_hours * 3600:
+                done_reason = "segment"
+                break
             ts, iso = now()
-            no_churn = cond.get("no_churn", False)
+            no_churn = cond.get("no_churn", False) or args.no_churn
             pool = np.flatnonzero(available)
             n_del = 0 if no_churn else min(n_del_target, len(pool))
             if n_del == 0 and not no_churn:
@@ -280,7 +331,7 @@ def main():
             available[uq0] = False
             te, isoe = now()
             row.update({
-                "iteration": it, "phase": "control" if no_churn else "churn", "engine": "weaviate",
+                "iteration": it, "phase": args.phase_label or ("control" if no_churn else "churn"), "engine": "weaviate",
                 "condition": args.condition,
                 "ts_start_iso": iso, "ts_start_epoch": ts, "ts_end_iso": isoe, "ts_end_epoch": te,
                 "iter_wall_s": round(te - ts, 3), "n_total": n, "n_deleted": n_del,
@@ -302,7 +353,7 @@ def main():
         # marca de conclusão: scripts de automação usam para saber se a
         # condição terminou ou precisa ser retomada
         with open(os.path.join(out_dir, "done.json"), "w") as f:
-            json.dump({"reason": done_reason, "last_iteration": last_it,
+            json.dump({"reason": done_reason, "phase": args.phase_label or None, "last_iteration": last_it,
                        "elapsed_hours": round((time.time() - run_start) / 3600, 3),
                        "finished_at": datetime.now(timezone.utc).isoformat()}, f, indent=2)
         print(f"[weaviate] concluído: {done_reason}, última iteração {last_it}, "
