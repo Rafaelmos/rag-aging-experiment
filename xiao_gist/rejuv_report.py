@@ -1,6 +1,6 @@
 """
 Relatório do experimento extra de rejuvenescimento periódico
-(run_rejuv.sh no Weaviate, run_rejuv_qdrant.sh no Qdrant).
+(run_rejuv.sh no Weaviate, run_rejuv_qdrant.sh no Qdrant, run_rejuv_hnswlib.sh no hnswlib).
 
 A execução é dividida em ciclos (coluna `phase` = ciclo_01, ciclo_02, ...).
 Entre um ciclo e o seguinte, o servidor é reiniciado e, no modo `rebuild`, a
@@ -44,11 +44,13 @@ EDGE = 20  # iterações usadas para o valor "no início" e "no fim" de cada cic
 
 # (rótulo, colunas candidatas em ordem de preferência: Weaviate, Qdrant)
 METRICS = [
-    ("Memória residente do servidor (MB)", ["server_rss_mb", "qdrant_rss_mb"]),
+    ("Memória residente (MB)", ["server_rss_mb", "qdrant_rss_mb", "client_rss_mb"]),  # hnswlib: o próprio processo
     ("Alocador: memória em uso (MB)", ["go_heap_inuse_mb", "jemalloc_active_mb"]),
-    ("Tamanho do índice (posições / vetores nos segmentos)", ["w_vector_index_size", "seg_vectors"]),
-    ("Disco (MB)", ["storage_disk_mb"]),
-    ("Deletados pendentes (tombstones / vetores deletados)", ["w_tombstones", "seg_deleted_vectors"]),
+    ("Tamanho do índice (posições / vetores nos segmentos / elementos)",
+     ["w_vector_index_size", "seg_vectors", "hnsw_element_count"]),
+    ("Disco (MB)", ["storage_disk_mb", "index_file_mb"]),
+    ("Deletados pendentes (tombstones / vetores deletados / posições marcadas)",
+     ["w_tombstones", "seg_deleted_vectors", "struct_n_deleted_slots"]),
     ("Tempo médio de consulta (ms)", ["query_time_avg_ms"]),
     ("recall@10", ["recall_at_10"]),
     ("Pontos inalcançáveis agora", ["unreach_q0"]),
@@ -177,12 +179,12 @@ def report(d, st, events, run_name, condition, cont_path):
 def main() -> None:
     ap = argparse.ArgumentParser(description="Relatório do rejuvenescimento periódico")
     ap.add_argument("--run-name", required=True)
-    ap.add_argument("--condition", default=None, help="padrão: w_default ou q_default, o que existir")
+    ap.add_argument("--condition", default=None, help="padrão: w_default, q_default ou h_default, o que existir")
     ap.add_argument("--continuous", default=None,
                     help="iterations.csv de uma execução contínua (sem rejuvenescimento) para comparar")
     args = ap.parse_args()
     root = os.path.join(config.OUTPUT_ROOT, args.run_name)
-    cond = args.condition or next((c for c in ("w_default", "q_default") if os.path.isdir(os.path.join(root, c))), None)
+    cond = args.condition or next((c for c in ("w_default", "q_default", "h_default") if os.path.isdir(os.path.join(root, c))), None)
     if cond is None:
         sys.exit(f"nenhuma condição encontrada em {root}")
     d = load(os.path.join(root, cond, "iterations.csv"))
