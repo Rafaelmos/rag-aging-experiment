@@ -20,6 +20,8 @@ import container_stats  # noqa: E402  (módulo do v6, na raiz do repositório)
 
 FIELDS = list(container_stats.FIELDS) + [
     "qdrant_pid", "qdrant_rss_mb", "qdrant_vms_mb", "qdrant_threads", "qdrant_open_files",
+    # lidos de /proc/<pid> (Linux): iguais para Qdrant e Weaviate, com ou sem container
+    "qdrant_mmaps", "qdrant_minflt", "qdrant_majflt", "qdrant_cpu_s",
     "host_cpu_pct", "host_mem_used_pct", "host_swap_used_mb", "host_load1",
     "storage_disk_mb", "client_rss_mb",
 ]
@@ -35,6 +37,26 @@ def find_pid(process_name: str = "qdrant"):
 
 def find_qdrant_pid():
     return find_pid("qdrant")
+
+
+def proc_extra(pid: int) -> dict:
+    """Mapeamentos de memória e page faults do processo, direto de /proc.
+    Ler /proc/<pid>/maps é barato (não é o smaps); fora do Linux, nada."""
+    out = {}
+    try:
+        with open(f"/proc/{pid}/maps") as f:
+            out["qdrant_mmaps"] = sum(1 for _ in f)
+    except OSError:
+        pass
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            # o nome do processo vem entre parênteses e pode ter espaços
+            fields = f.read().rsplit(")", 1)[1].split()
+        out["qdrant_minflt"] = int(fields[7])   # campo 10 de proc(5)
+        out["qdrant_majflt"] = int(fields[9])   # campo 12 de proc(5)
+    except (OSError, IndexError, ValueError):
+        pass
+    return out
 
 
 def du_mb(path: str):
@@ -76,6 +98,9 @@ def fetch(storage_dir: str = "", process_name: str = "qdrant") -> dict:
                 out["qdrant_open_files"] = len(p.open_files())
             except Exception:
                 pass
+            ct = p.cpu_times()
+            out["qdrant_cpu_s"] = round(ct.user + ct.system, 2)
+            out.update(proc_extra(pid))
         except Exception:
             pass
     out["host_cpu_pct"] = psutil.cpu_percent(interval=None)
