@@ -89,6 +89,34 @@ def latency_sample(c: QdrantClient, queries, ef, k, n_sample) -> dict:
     }
 
 
+def queries_sequential(c: QdrantClient, queries, gt, n, ef, k) -> dict:
+    """Recall, tempo médio e latências num único laço, uma consulta por chamada.
+
+    É a mesma forma de medir do run_weaviate.py (queries_with_latency): o
+    tempo médio de consulta e os percentis vêm das mesmas chamadas, então os
+    números dos dois motores são comparáveis."""
+    ids, lat = [], []
+    t_all = time.perf_counter()
+    for v in queries:
+        t0 = time.perf_counter()
+        r = c.query_points(config.COLLECTION, query=np.asarray(v, dtype=np.float32).tolist(), limit=k,
+                           search_params=models.SearchParams(hnsw_ef=ef), with_payload=False)
+        lat.append((time.perf_counter() - t0) * 1000)
+        ids.append(np.fromiter((p.id for p in r.points), dtype=np.int64, count=len(r.points)))
+    total = time.perf_counter() - t_all
+    out = recall_at(ids, gt, n, ks=tuple(x for x in (1, 10, 100, k) if x <= k))
+    a = np.array(lat)
+    out.update({
+        "query_time_avg_ms": round(total / len(queries) * 1000, 4), "query_time_total_s": round(total, 3),
+        "lat_n": len(a), "lat_mean_ms": round(float(a.mean()), 4),
+        "lat_p50_ms": round(float(np.percentile(a, 50)), 4),
+        "lat_p95_ms": round(float(np.percentile(a, 95)), 4),
+        "lat_p99_ms": round(float(np.percentile(a, 99)), 4),
+        "lat_max_ms": round(float(a.max()), 4),
+    })
+    return out
+
+
 def reachability(c: QdrantClient, queries, n: int, n_queries: int):
     """Busca exaustiva (ef = limit = N), como no código de Xiao et al.
 

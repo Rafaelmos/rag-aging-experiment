@@ -9,6 +9,16 @@ Cada iteração:
   4. espera o otimizador ficar ocioso (opcional, padrão sim);
   5. mede tudo e grava uma linha em iterations.csv.
 
+Experimento equivalente ao principal do Weaviate (ver run_q24.sh):
+    --condition q_default | q_control   (Qdrant padrão sem esperar o otimizador / controle sem churn)
+    --duration-hours H   roda H horas (conta do início original, inclusive após retomada)
+
+Execução em fases (rejuvenescimento periódico, ver run_rejuv_qdrant.sh):
+    --segment-hours H   roda H horas contadas do início DESTA fase
+    --phase-label X     grava X na coluna `phase` das iterações desta fase
+    --no-churn          só mede, sem deletar nem reinserir
+    --rebuild           na retomada, apaga a coleção e recarrega os N pontos atuais
+
 Uso:
     python -m xiao_gist.run --condition default --run-name gist_5000
     python -m xiao_gist.run --condition default --run-name gist_5000 --resume
@@ -34,7 +44,7 @@ import numpy as np
 from . import config, datasets, metrics, qdrant_ops, system_stats, telemetry
 
 CORE_FIELDS = [
-    "iteration", "phase", "ts_start_iso", "ts_start_epoch", "ts_end_iso", "ts_end_epoch", "iter_wall_s",
+    "iteration", "phase", "engine", "condition", "ts_start_iso", "ts_start_epoch", "ts_end_iso", "ts_end_epoch", "iter_wall_s",
     "n_total", "n_deleted", "n_available_pool",
     "delete_s", "insert_s", "delete_ms_per_point", "insert_ms_per_point", "update_ms_per_point",
     "wait_optimizer_s", "wait_optimizer_ok", "measure_s",
@@ -81,7 +91,18 @@ def parse_args():
     p.add_argument("--n-queries", type=int, default=config.N_QUERIES)
     p.add_argument("--resume", action="store_true", help="continua do último checkpoint")
     p.add_argument("--no-wait-optimizer", action="store_true")
-    return p.parse_args()
+    p.add_argument("--duration-hours", type=float, default=0.0,
+                   help="parar após este tempo desde o início da execução (0 = só pelo nº de iterações)")
+    p.add_argument("--segment-hours", type=float, default=0.0,
+                   help="parar após este tempo desde o início desta fase (ver --phase-label)")
+    p.add_argument("--phase-label", default="", help="rótulo gravado na coluna `phase` desta fase")
+    p.add_argument("--no-churn", action="store_true", help="só mede, sem deletar nem reinserir")
+    p.add_argument("--rebuild", action="store_true",
+                   help="na retomada, apaga a coleção e recarrega os pontos atuais; exige --resume e --phase-label")
+    a = p.parse_args()
+    if a.rebuild and not (a.resume and a.phase_label):
+        p.error("--rebuild exige --resume e --phase-label")
+    return a
 
 
 def git_commit():
@@ -139,10 +160,14 @@ def write_metadata(out_dir, args, ds, coll_cfg, extra):
         json.dump(meta, f, indent=2, default=str)
 
 
-def save_checkpoint(path, it, cur_id, available, prev_unreach, ever_unreach, rng, rng_measure):
+def save_checkpoint(path, it, cur_id, available, prev_unreach, ever_unreach, rng, rng_measure,
+                    run_start=None, seg_label="", seg_start=None):
     tmp = path + ".tmp.npz"
     np.savez_compressed(tmp, iteration=it, cur_id=cur_id, available=available,
                         prev_unreach=prev_unreach, ever_unreach=ever_unreach,
+                        run_start_epoch=run_start if run_start is not None else time.time(),
+                        segment_label=seg_label,
+                        segment_start_epoch=seg_start if seg_start is not None else time.time(),
                         rng_state=json.dumps(rng.bit_generator.state),
                         rng_measure_state=json.dumps(rng_measure.bit_generator.state))
     os.replace(tmp, path)
@@ -153,8 +178,11 @@ def measure(c, ds, it, cur_id, prev_unreach, ever_unreach, tel_state, out_dir, e
     row = {}
     t0 = time.perf_counter()
     row.update(qdrant_ops.info(c))
-    row.update(metrics.recall_and_time(c, ds.queries, ds.groundtruth, n, config.SEARCH_EF, config.RECALL_K))
-    row.update(metrics.latency_sample(c, ds.queries, config.SEARCH_EF, config.RECALL_K, config.LATENCY_SAMPLE))
+    if config.SEQUENTIAL_QUERIES:
+        row.update(metrics.queries_sequential(c, ds.queries, ds.groundtruth, n, config.SEARCH_EF, config.RECALL_K))
+    else:
+        row.update(metrics.recall_and_time(c, ds.queries, ds.groundtruth, n, config.SEARCH_EF, config.RECALL_K))
+        row.update(metrics.latency_sample(c, ds.queries, config.SEARCH_EF, config.RECALL_K, config.LATENCY_SAMPLE))
 
     unreach_q0 = None
     if it % config.REACH_EVERY == 0:
@@ -201,6 +229,8 @@ def main():
     args = parse_args()
     if args.no_wait_optimizer:
         config.WAIT_OPTIMIZER = False
+    cond = config.CONDITIONS[args.condition]
+    no_churn = bool(cond.get("no_churn", False) or args.no_churn)
     out_dir = os.path.join(config.OUTPUT_ROOT, args.run_name, args.condition)
     os.makedirs(out_dir, exist_ok=True)
     ckpt_path = os.path.join(out_dir, "checkpoint.npz")
@@ -233,7 +263,8 @@ def main():
     rng = np.random.default_rng(config.RANDOM_SEED)
     rng_measure = np.random.default_rng(config.RANDOM_SEED + 1)
     if args.resume and os.path.exists(ckpt_path):
-        ck = np.load(ckpt_path, allow_pickle=False)
+        with np.load(ckpt_path, allow_pickle=False) as _f:  # lê tudo e fecha o arquivo antes de regravá-lo
+            ck = {k: _f[k] for k in _f.files}
         start_it = int(ck["iteration"]) + 1
         cur_id = ck["cur_id"].copy()
         available = ck["available"].copy()
@@ -241,17 +272,50 @@ def main():
         ever_unreach = ck["ever_unreach"].copy()
         rng.bit_generator.state = json.loads(str(ck["rng_state"]))
         rng_measure.bit_generator.state = json.loads(str(ck["rng_measure_state"]))
-        # Uma queda no meio da iteração deixa a coleção entre dois estados
-        # (delete feito, reinserção não). A iteração interrompida é refeita
-        # do zero: a coleção volta ao estado do checkpoint.
-        rec = qdrant_ops.reconcile(c, cur_id, ds.base, config.UPSERT_BATCH)
-        if rec["reconciled_missing"] or rec["reconciled_extra"]:
-            print(f"[run] coleção reconciliada com o checkpoint: {rec}")
-            qdrant_ops.wait_idle(c, timeout_s=config.WAIT_OPTIMIZER_TIMEOUT_S)
-        print(f"[run] retomando na iteração {start_it}")
+        run_start = float(ck["run_start_epoch"]) if "run_start_epoch" in ck else time.time()
+        # mesma fase do checkpoint = retomada após queda: mantém o relógio da
+        # fase e não repete a reconstrução. Fase nova: relógio começa agora.
+        same_phase = "segment_label" in ck and str(ck["segment_label"]) == args.phase_label
+        seg_start = float(ck["segment_start_epoch"]) if same_phase and "segment_start_epoch" in ck else None
+        if args.rebuild and not same_phase:
+            before = telemetry.fetch(config.QDRANT_HOST, config.QDRANT_HTTP_PORT, config.COLLECTION, None)
+            before_sys = system_stats.fetch(config.QDRANT_STORAGE_DIR)
+            t0 = time.time()
+            qdrant_ops.create_collection(c, ds.dim, args.condition, recreate=True)  # apaga e recria vazia
+            qdrant_ops.upsert(c, cur_id, ds.base, config.UPSERT_BATCH)              # mesmos vetores e ids
+            idx_s, idx_ok = qdrant_ops.wait_idle(c, timeout_s=24 * 3600)            # índice pronto, como na carga inicial
+            rec = {"rebuilt": True, "rebuild_s": round(time.time() - t0, 2), "rebuild_index_ok": idx_ok,
+                   "seg_vectors_before": before.get("seg_vectors"),
+                   "rss_mb_before": before_sys.get("qdrant_rss_mb")}
+        else:
+            # Uma queda no meio da iteração deixa a coleção entre dois estados
+            # (delete feito, reinserção não). A iteração interrompida é refeita
+            # do zero: a coleção volta ao estado do checkpoint.
+            rec = qdrant_ops.reconcile(c, cur_id, ds.base, config.UPSERT_BATCH)
+            if rec["reconciled_missing"] or rec["reconciled_extra"]:
+                print(f"[run] coleção reconciliada com o checkpoint: {rec}")
+                qdrant_ops.wait_idle(c, timeout_s=config.WAIT_OPTIMIZER_TIMEOUT_S)
+        if seg_start is None:
+            # fase nova: o relógio começa agora (depois da reconstrução) e o
+            # início da fase vai já para o checkpoint
+            seg_start = time.time()
+            save_checkpoint(ckpt_path, start_it - 1, cur_id, available, prev_unreach, ever_unreach, rng,
+                            rng_measure, run_start, args.phase_label, seg_start)
+        if not same_phase and args.phase_label:
+            after = telemetry.fetch(config.QDRANT_HOST, config.QDRANT_HTTP_PORT, config.COLLECTION, None)
+            after_sys = system_stats.fetch(config.QDRANT_STORAGE_DIR)
+            with open(os.path.join(out_dir, "phase_events.jsonl"), "a") as f:
+                f.write(json.dumps({"phase": args.phase_label, "first_iteration": start_it,
+                                    "at": datetime.now(timezone.utc).isoformat(), "epoch": time.time(),
+                                    "no_churn": no_churn, "segment_hours": args.segment_hours, **rec,
+                                    "seg_vectors_at_start": after.get("seg_vectors"),
+                                    "rss_mb_at_start": after_sys.get("qdrant_rss_mb"),
+                                    "points_at_start": qdrant_ops.info(c).get("coll_points")}, default=str) + "\n")
+        print(f"[run] retomando na iteração {start_it} fase={args.phase_label or '-'} {rec}")
         telemetry.fetch(config.QDRANT_HOST, config.QDRANT_HTTP_PORT, config.COLLECTION, tel_state)
         write_metadata(out_dir, args, ds, None, {"resumed_at_iteration": start_it, **rec})
     else:
+        run_start = seg_start = time.time()
         coll_cfg = qdrant_ops.create_collection(c, ds.dim, args.condition, recreate=True)
         telemetry.fetch(config.QDRANT_HOST, config.QDRANT_HTTP_PORT, config.COLLECTION, tel_state)
         t0 = time.time()
@@ -264,7 +328,10 @@ def main():
             coll_cfg["frozen_after_build"] = True
             print("[run] otimizações desligadas (max_optimization_threads = 0)")
         write_metadata(out_dir, args, ds, coll_cfg, {"initial_load_s": load_s, "initial_index_s": build_s,
-                                                     "initial_index_ok": ok})
+                                                     "initial_index_ok": ok, "engine": "qdrant",
+                                                     "duration_hours_requested": args.duration_hours or None,
+                                                     "sequential_queries": config.SEQUENTIAL_QUERIES,
+                                                     "wait_optimizer": config.WAIT_OPTIMIZER and cond.get("wait_optimizer", True)})
         cur_id = np.arange(n, dtype=np.int64)
         available = np.ones(n, dtype=bool)
         prev_unreach = np.zeros(n, dtype=bool)
@@ -275,38 +342,51 @@ def main():
         if unreach_q0 is not None:
             available[unreach_q0] = False
         te, isoe = now()
-        row.update({"iteration": 0, "phase": "baseline", "ts_start_iso": iso, "ts_start_epoch": ts,
+        row.update({"iteration": 0, "phase": "baseline", "engine": "qdrant", "condition": args.condition,
+                    "ts_start_iso": iso, "ts_start_epoch": ts,
                     "ts_end_iso": isoe, "ts_end_epoch": te, "iter_wall_s": round(te - ts, 3),
                     "n_total": n, "n_deleted": 0, "n_available_pool": int(available.sum())})
         it_log.write(row)
-        save_checkpoint(ckpt_path, 0, cur_id, available, prev_unreach, ever_unreach, rng, rng_measure)
+        save_checkpoint(ckpt_path, 0, cur_id, available, prev_unreach, ever_unreach, rng, rng_measure,
+                        run_start, args.phase_label, seg_start)
         start_it = 1
 
     n_del_target = int(n * config.DELETE_FRACTION)
+    done_reason = "iterations"
+    last_it = start_it - 1
     for it in range(start_it, args.iterations + 1):
+        if args.duration_hours and time.time() - run_start >= args.duration_hours * 3600:
+            done_reason = "duration"
+            break
+        if args.segment_hours and time.time() - seg_start >= args.segment_hours * 3600:
+            done_reason = "segment"
+            break
         ts, iso = now()
         pool = np.flatnonzero(available)
-        n_del = min(n_del_target, len(pool))
-        if n_del == 0:
+        n_del = 0 if no_churn else min(n_del_target, len(pool))
+        if n_del == 0 and not no_churn:
             print("[run] nenhum ponto alcançável restante; encerrando")
+            done_reason = "pool_exhausted"
             break
-        sel = rng.choice(pool, size=n_del, replace=False)
-        old_ids = cur_id[sel]
-        if config.ID_MODE == "alternate":
-            new_ids = np.where(old_ids < n, old_ids + n, old_ids - n)
-        else:
-            new_ids = old_ids.copy()
+        delete_s = insert_s = None
+        if not no_churn:
+            sel = rng.choice(pool, size=n_del, replace=False)
+            old_ids = cur_id[sel]
+            if config.ID_MODE == "alternate":
+                new_ids = np.where(old_ids < n, old_ids + n, old_ids - n)
+            else:
+                new_ids = old_ids.copy()
 
-        t0 = time.perf_counter()
-        qdrant_ops.delete(c, old_ids, config.DELETE_BATCH)
-        delete_s = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        qdrant_ops.upsert(c, new_ids, ds.base[sel], config.UPSERT_BATCH)
-        insert_s = time.perf_counter() - t0
-        cur_id[sel] = new_ids
+            t0 = time.perf_counter()
+            qdrant_ops.delete(c, old_ids, config.DELETE_BATCH)
+            delete_s = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            qdrant_ops.upsert(c, new_ids, ds.base[sel], config.UPSERT_BATCH)
+            insert_s = time.perf_counter() - t0
+            cur_id[sel] = new_ids
 
         wait_s, wait_ok = (0.0, None)
-        if config.WAIT_OPTIMIZER and config.CONDITIONS[args.condition].get("wait_optimizer", True):
+        if config.WAIT_OPTIMIZER and cond.get("wait_optimizer", True):
             wait_s, wait_ok = qdrant_ops.wait_idle(c, timeout_s=config.WAIT_OPTIMIZER_TIMEOUT_S)
 
         row, unreach_q0 = measure(c, ds, it, cur_id, prev_unreach, ever_unreach, tel_state, out_dir,
@@ -317,20 +397,38 @@ def main():
             available[unreach_q0] = False
         te, isoe = now()
         row.update({
-            "iteration": it, "phase": "churn", "ts_start_iso": iso, "ts_start_epoch": ts,
+            "iteration": it, "phase": args.phase_label or ("control" if no_churn else "churn"),
+            "engine": "qdrant", "condition": args.condition, "ts_start_iso": iso, "ts_start_epoch": ts,
             "ts_end_iso": isoe, "ts_end_epoch": te, "iter_wall_s": round(te - ts, 3),
             "n_total": n, "n_deleted": n_del, "n_available_pool": int(available.sum()),
-            "delete_s": round(delete_s, 4), "insert_s": round(insert_s, 4),
-            "delete_ms_per_point": round(delete_s / n_del * 1000, 5),
-            "insert_ms_per_point": round(insert_s / n_del * 1000, 5),
-            "update_ms_per_point": round((delete_s + insert_s) / n_del * 1000, 5),
+            "delete_s": None if no_churn else round(delete_s, 4),
+            "insert_s": None if no_churn else round(insert_s, 4),
+            "delete_ms_per_point": None if no_churn else round(delete_s / n_del * 1000, 5),
+            "insert_ms_per_point": None if no_churn else round(insert_s / n_del * 1000, 5),
+            "update_ms_per_point": None if no_churn else round((delete_s + insert_s) / n_del * 1000, 5),
             "wait_optimizer_s": round(wait_s, 3), "wait_optimizer_ok": wait_ok,
         })
         it_log.write(row)
-        save_checkpoint(ckpt_path, it, cur_id, available, prev_unreach, ever_unreach, rng, rng_measure)
-        print(f"[run] it {it}/{args.iterations}  recall@{config.RECALL_K}={row.get(f'recall_at_{config.RECALL_K}')}  "
+        save_checkpoint(ckpt_path, it, cur_id, available, prev_unreach, ever_unreach, rng, rng_measure,
+                        run_start, args.phase_label, seg_start)
+        last_it = it
+        print(f"[run] it {it}{'' if args.duration_hours else '/' + str(args.iterations)}  "
+              f"t={(time.time() - run_start) / 3600:.2f}h  recall@{config.RECALL_K}={row.get(f'recall_at_{config.RECALL_K}')}  "
               f"unreach_q0={row.get('unreach_q0')}  update={row['update_ms_per_point']}ms/pt  "
+              f"seg_vectors={row.get('seg_vectors')}  rss={row.get('qdrant_rss_mb')}MB  "
               f"wait={row['wait_optimizer_s']}s  wall={row['iter_wall_s']}s", flush=True)
+
+    # marca de conclusão: os scripts de automação usam para saber se a
+    # condição (ou a fase) terminou ou precisa ser retomada
+    with open(os.path.join(out_dir, "done.json"), "w") as f:
+        json.dump({"reason": done_reason, "phase": args.phase_label or None, "last_iteration": last_it,
+                   "elapsed_hours": round((time.time() - run_start) / 3600, 3),
+                   "finished_at": datetime.now(timezone.utc).isoformat()}, f, indent=2)
+    print(f"[run] concluído: {done_reason}, última iteração {last_it}, "
+          f"{(time.time() - run_start) / 3600:.2f} h", flush=True)
+    it_log.close()
+    ef_log.close()
+    self_log.close()
 
 
 if __name__ == "__main__":

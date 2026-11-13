@@ -113,6 +113,10 @@ EF_LADDER = [int(x) for x in _env("XG_EF_LADDER", "50,100,200,400,800,1600").spl
 EF_LADDER_EVERY = _env("XG_EF_LADDER_EVERY", 100, int)
 # Latência individual (p50/p95/p99) numa amostra de consultas.
 LATENCY_SAMPLE = _env("XG_LATENCY_SAMPLE", 200, int)
+# 1 = mede recall, tempo médio e latências com as consultas UMA A UMA, num só
+# laço, como o run_weaviate.py. Use nas comparações com o Weaviate (run_q24.sh);
+# 0 = recall em lote (query_batch_points) + amostra de latência (padrão do v7).
+SEQUENTIAL_QUERIES = _env("XG_SEQUENTIAL_QUERIES", False, bool)
 QUERY_BATCH = _env("XG_QUERY_BATCH", 100, int)
 # Salvar o conjunto completo de ids inalcançáveis a cada N iterações.
 SAVE_UNREACHABLE_EVERY = _env("XG_SAVE_UNREACHABLE_EVERY", 50, int)
@@ -160,6 +164,25 @@ CONDITIONS = {
         "freeze_after_build": True,
         "wait_optimizer": False,
     },
+}
+
+
+# Condições equivalentes ao experimento principal do Weaviate (w_default ×
+# w_control, 24 h, run_24h.sh): o Qdrant como vem (otimizador padrão) e SEM
+# esperar o otimizador antes de medir, porque o w_default também não espera a
+# limpeza de tombstones. Esperar o otimizador seria o análogo do w_cleanup.
+CONDITIONS["q_default"] = {
+    "optimizers": {"deleted_threshold": 0.2, "vacuum_min_vector_number": 1000},
+    "server_env": {},
+    "wait_optimizer": False,
+}
+# Controle (equivalente ao w_control): mesmo Qdrant e mesmas medições, sem
+# deletar nem reinserir nada.
+CONDITIONS["q_control"] = {
+    "optimizers": {"deleted_threshold": 0.2, "vacuum_min_vector_number": 1000},
+    "server_env": {},
+    "wait_optimizer": False,
+    "no_churn": True,
 }
 
 

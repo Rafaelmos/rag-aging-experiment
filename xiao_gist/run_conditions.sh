@@ -20,6 +20,10 @@
 #      QDRANT_BIN=qdrant    caminho do binário (ENGINE=binary)
 #      STORAGE_ROOT=$HOME/servicos/qdrant-xiao   storage por condição
 #      RESUME=0             1 = não apaga o storage e passa --resume
+#      DURATION_H=0         >0: roda por este número de horas (ignora ITERATIONS)
+#      NO_WAIT=0            1 = não espera o otimizador (já é o padrão de q_default/q_control)
+#      EXTRA_ARGS=""        argumentos extras para run.py (usado por run_rejuv_qdrant.sh)
+#      CGROUP_SCOPE=auto    binário no próprio cgroup (ver xiao_gist/lib_server.sh)
 #
 #  SEMPRE dentro do tmux: 5.000 iterações no GIST1M levam dias por condição.
 #      tmux new -s xiao
@@ -36,6 +40,9 @@ QDRANT_IMAGE=docker.io/qdrant/qdrant:v1.19.1
 QDRANT_BIN=qdrant
 STORAGE_ROOT="$HOME/servicos/qdrant-xiao"
 RESUME=0
+DURATION_H=0
+NO_WAIT=0
+EXTRA_ARGS=""
 for arg in "$@"; do
   case "$arg" in
     CONDITIONS=*) CONDITIONS="${arg#*=}" ;;
@@ -47,7 +54,10 @@ for arg in "$@"; do
     QDRANT_BIN=*) QDRANT_BIN="${arg#*=}" ;;
     STORAGE_ROOT=*) STORAGE_ROOT="${arg#*=}" ;;
     RESUME=*) RESUME="${arg#*=}" ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    DURATION_H=*) DURATION_H="${arg#*=}" ;;
+    NO_WAIT=*) NO_WAIT="${arg#*=}" ;;
+    EXTRA_ARGS=*) EXTRA_ARGS="${arg#*=}" ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
@@ -56,6 +66,7 @@ HTTP_PORT="${QDRANT_PORT:-6333}"
 GRPC_PORT="${QDRANT_GRPC_PORT:-6334}"
 CONTAINER="${XG_CONTAINER_NAME:-qdrant-xiao}"
 cd "$(dirname "$0")/.."
+source xiao_gist/lib_server.sh
 
 fail() { echo "ERRO: $*"; exit 1; }
 
@@ -97,8 +108,8 @@ start_qdrant() {
       ( export QDRANT__STORAGE__STORAGE_PATH="$storage" QDRANT__SERVICE__HTTP_PORT="$HTTP_PORT" \
                QDRANT__SERVICE__GRPC_PORT="$GRPC_PORT" QDRANT__TELEMETRY_DISABLED=true
         for kv in ${envs[@]+"${envs[@]}"}; do export "$kv"; done
-        nohup "$QDRANT_BIN" > "$STORAGE_ROOT/qdrant_${cond}.log" 2>&1 &
-        echo $! > "$STORAGE_ROOT/qdrant.pid" )
+        launch_bg "$STORAGE_ROOT/qdrant_${cond}.log" "$STORAGE_ROOT/qdrant.pid" "$QDRANT_BIN" ) \
+        || fail "não consegui iniciar o Qdrant"
       ;;
     *) fail "ENGINE inválido: $ENGINE" ;;
   esac
@@ -131,8 +142,11 @@ for cond in $CONDITIONS; do
   start_qdrant "$cond" "$storage"
   extra=()
   [[ "$RESUME" == "1" ]] && extra+=(--resume)
+  [[ "$NO_WAIT" == "1" ]] && extra+=(--no-wait-optimizer)
+  # com duração definida, o limite de iterações vira só um teto de segurança
+  [[ "$DURATION_H" != "0" ]] && extra+=(--duration-hours "$DURATION_H") && ITERATIONS=100000000
   QDRANT_STORAGE_DIR="$storage" python -m xiao_gist.run \
-    --condition "$cond" --run-name "$NAME" --iterations "$ITERATIONS" --n-base "$N_BASE" ${extra[@]+"${extra[@]}"} \
+    --condition "$cond" --run-name "$NAME" --iterations "$ITERATIONS" --n-base "$N_BASE" ${extra[@]+"${extra[@]}"} $EXTRA_ARGS \
     || echo "[aviso] condição $cond terminou com erro; veja o log. Use RESUME=1 para continuar."
   stop_qdrant
 done
