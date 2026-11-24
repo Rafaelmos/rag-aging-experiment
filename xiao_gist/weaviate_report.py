@@ -1,21 +1,25 @@
 """
-Relatório comparativo churn × controle no Weaviate (execuções por tempo).
+Relatório comparativo churn × controle por tempo (Weaviate ou Qdrant).
 
 Lê data/xiao_gist/<run>/<cenário>/iterations.csv, agrega por hora decorrida
-e compara w_default (com churn) com w_control (sem churn) pelo mesmo eixo de
-tempo. Gera:
+e compara cada cenário com churn com o controle sem churn do mesmo motor
+(w_default × w_control; q_default e q_default_thr10k × q_control) pelo mesmo
+eixo de tempo. O motor sai do prefixo do cenário (w_ = Weaviate, q_ = Qdrant).
+Gera:
     <run>/RELATORIO_24h.md        tabelas e leitura automática (neutra)
     <run>/horario_<cenário>.csv   médias por hora
-    <run>/fig_24h.png             memória, heap, índice, latência, recall, inalcançáveis por hora
+    <run>/fig_24h.png             memória, alocador, índice, latência, recall, inalcançáveis por hora
 
 Uso:
     python -m xiao_gist.weaviate_report --run-name w24_pdfs_s42
+    python -m xiao_gist.weaviate_report --run-name q24_pdfs_s42
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import sys
 from datetime import datetime, timezone
 
 import numpy as np
@@ -29,13 +33,7 @@ import matplotlib.pyplot as plt
 
 from . import config
 
-METRICS = [
-    ("proc_resident_mb", "Memória residente do processo (MB)"),
-    ("go_heap_inuse_mb", "Heap do Go em uso (MB)"),
-    ("go_heap_alloc_mb", "Heap do Go alocado (MB)"),
-    ("storage_disk_mb", "Disco (MB)"),
-    ("w_vector_index_size", "Capacidade do índice"),
-    ("w_tombstones", "Tombstones pendentes"),
+_SEARCH = [
     ("query_time_avg_ms", "Tempo médio de consulta (ms)"),
     ("lat_p95_ms", "Latência p95 (ms)"),
     ("lat_p99_ms", "Latência p99 (ms)"),
@@ -44,7 +42,46 @@ METRICS = [
     ("unreach_q0", "Pontos inalcançáveis"),
     ("unreach_ever", "Já inalcançáveis alguma vez"),
 ]
-COLORS = {"w_default": "#d62728", "w_control": "#7f7f7f", "w_cleanup": "#8c564b", "w_no_cleanup": "#17becf"}
+
+# Por motor: nome, métricas, métricas de recurso que entram na leitura automática.
+ENGINES = {
+    "w": {
+        "name": "Weaviate",
+        "metrics": [
+            ("proc_resident_mb", "Memória residente do processo (MB)"),
+            ("go_heap_inuse_mb", "Heap do Go em uso (MB)"),
+            ("go_heap_alloc_mb", "Heap do Go alocado (MB)"),
+            ("storage_disk_mb", "Disco (MB)"),
+            ("w_vector_index_size", "Capacidade do índice"),
+            ("w_tombstones", "Tombstones pendentes"),
+        ] + _SEARCH,
+        "growth": ("proc_resident_mb", "go_heap_inuse_mb", "w_vector_index_size", "storage_disk_mb",
+                   "lat_p95_ms", "lat_p99_ms"),
+    },
+    "q": {
+        "name": "Qdrant",
+        "metrics": [
+            ("qdrant_rss_mb", "Memória residente do processo (MB)"),
+            ("jemalloc_active_mb", "jemalloc: memória em uso (MB)"),
+            ("jemalloc_allocated_mb", "jemalloc: memória alocada (MB)"),
+            ("storage_disk_mb", "Disco (MB)"),
+            ("seg_vectors", "Vetores nos segmentos (vivos + deletados)"),
+            ("seg_deleted_vectors", "Vetores deletados pendentes"),
+            ("qdrant_mmaps", "Mapeamentos de memória"),
+        ] + _SEARCH,
+        "growth": ("qdrant_rss_mb", "jemalloc_active_mb", "seg_vectors", "storage_disk_mb",
+                   "qdrant_mmaps", "lat_p95_ms", "lat_p99_ms"),
+    },
+}
+COLORS = {"w_default": "#d62728", "w_control": "#7f7f7f", "w_cleanup": "#8c564b", "w_no_cleanup": "#17becf",
+          "q_default": "#d62728", "q_control": "#7f7f7f", "q_default_thr10k": "#ff7f0e"}
+
+
+def engine_of(scenarios):
+    prefixes = {sc.split("_", 1)[0] for sc in scenarios}
+    if len(prefixes) != 1 or not prefixes <= ENGINES.keys():
+        raise SystemExit(f"cenários de motores diferentes ou desconhecidos: {sorted(scenarios)}")
+    return prefixes.pop()
 
 
 def load(run_dir):
@@ -93,8 +130,12 @@ def main():
     runs = load(run_dir)
     if not runs:
         raise SystemExit(f"nenhum iterations.csv em {run_dir}")
+    eng = engine_of(runs)
+    METRICS = ENGINES[eng]["metrics"]
+    control = f"{eng}_control"
+    churns = [sc for sc in runs if sc != control]
 
-    lines = [f"# Relatório 24 h: Weaviate, churn × controle ({a.run_name})", "",
+    lines = [f"# Relatório 24 h: {ENGINES[eng]['name']}, churn × controle ({a.run_name})", "",
              f"Gerado em {datetime.now(timezone.utc).isoformat()} por `xiao_gist/weaviate_report.py`.",
              "Leitura automática: confirme nas figuras antes de usar no texto.", "",
              "## Execuções", "", "| Cenário | Iterações | Horas | Término |", "|---|---|---|---|"]
@@ -130,22 +171,22 @@ def main():
                          f"{fmt(r.variacao_pct, 3)} % | {fmt(r.inclinacao_por_h)} | {fmt(r.tau_kendall, 2)} | "
                          f"{fmt(r.inclinacao_2a_metade_por_h)} |")
 
-    # comparação churn × controle
-    if "w_default" in runs and "w_control" in runs:
-        lines += ["", "## Churn × controle (diferença das variações)", "",
-                  "| Métrica | Δ w_default | Δ w_control | Diferença (churn − controle) |", "|---|---|---|---|"]
+    # comparação churn × controle (um bloco por cenário com churn)
+    for churn in (churns if control in runs else []):
+        suffix = "" if len(churns) == 1 else f": `{churn}`"
+        lines += ["", f"## Churn × controle{suffix} (diferença das variações)", "",
+                  f"| Métrica | Δ {churn} | Δ {control} | Diferença (churn − controle) |", "|---|---|---|---|"]
         notes = []
         for m, label in METRICS:
-            x = t[(t.metrica == m) & (t.cenario == "w_default")]
-            y = t[(t.metrica == m) & (t.cenario == "w_control")]
+            x = t[(t.metrica == m) & (t.cenario == churn)]
+            y = t[(t.metrica == m) & (t.cenario == control)]
             if x.empty or y.empty:
                 continue
             dx = x.hora_final.iloc[0] - x.hora_inicial.iloc[0]
             dy = y.hora_final.iloc[0] - y.hora_inicial.iloc[0]
             lines.append(f"| {label} | {fmt(dx)} | {fmt(dy)} | {fmt(dx - dy)} |")
             tau_x, s2 = x.tau_kendall.iloc[0], x.inclinacao_2a_metade_por_h.iloc[0]
-            if m in ("proc_resident_mb", "go_heap_inuse_mb", "w_vector_index_size", "storage_disk_mb",
-                     "lat_p95_ms", "lat_p99_ms"):
+            if m in ENGINES[eng]["growth"]:
                 if np.isfinite(tau_x) and tau_x > 0.6 and abs(dx) > abs(dy) * 3:
                     persist = ("e continua crescendo na 2ª metade" if np.isfinite(s2) and s2 > 0
                                else "mas estabiliza na 2ª metade")
@@ -155,7 +196,7 @@ def main():
             if m in ("recall_at_10", "unreach_q0"):
                 lo, hi = x["min"].iloc[0], x["max"].iloc[0]
                 notes.append(f"- {label} com churn: mínimo {fmt(lo)}, máximo {fmt(hi)}.")
-        lines += ["", "## Leitura automática", ""] + notes + [
+        lines += ["", f"## Leitura automática{suffix}", ""] + notes + [
             "", "Critério usado: tendência por hora com τ de Kendall > 0,6 e variação ao menos 3× a do controle. "
             "Unidade estatística = execução; com uma semente, isto é indício, não prova. "
             "Confirmar com réplicas (SEED=43, 44)."]
@@ -182,8 +223,10 @@ def main():
     plt.close(fig)
     lines += ["", "![médias por hora](fig_24h.png)", ""]
 
-    with open(os.path.join(run_dir, "RELATORIO_24h.md"), "w") as f:
+    with open(os.path.join(run_dir, "RELATORIO_24h.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
+    if hasattr(sys.stdout, "reconfigure"):  # console do Windows (cp1252) não imprime "→"
+        sys.stdout.reconfigure(errors="replace")
     print("\n".join(lines[:60]))
     print(f"\nrelatório: {os.path.join(run_dir, 'RELATORIO_24h.md')}")
 

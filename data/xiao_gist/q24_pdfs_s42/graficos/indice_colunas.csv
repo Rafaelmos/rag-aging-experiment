@@ -1,0 +1,132 @@
+coluna,grupo,descricao,q_default,q_default_thr10k,q_control
+iter_wall_s,Tempo e carga,Duração da iteração (s),dados,dados,dados
+n_total,Tempo e carga,Pontos no índice (N),constante,constante,constante
+n_deleted,Tempo e carga,Pontos deletados/reinseridos na iteração,dados,dados,constante
+n_available_pool,Tempo e carga,Pontos elegíveis para deleção,dados,constante,constante
+delete_s,Tempo e carga,Tempo total de deleção (s),dados,dados,vazia
+insert_s,Tempo e carga,Tempo total de inserção (s),dados,dados,vazia
+delete_ms_per_point,Tempo e carga,Deleção por ponto (ms),dados,dados,vazia
+insert_ms_per_point,Tempo e carga,Inserção por ponto (ms),dados,dados,vazia
+update_ms_per_point,Tempo e carga,Update por ponto (ms),dados,dados,vazia
+wait_optimizer_s,Tempo e carga,Espera pelo otimizador (s),constante,constante,constante
+wait_optimizer_ok,Tempo e carga,Otimizador ocioso na espera,vazia,vazia,vazia
+measure_s,Tempo e carga,Tempo de medição (s),dados,dados,dados
+recall_at_1,Qualidade de busca,recall@1,dados,constante,constante
+recall_at_10,Qualidade de busca,recall@10 (o que o RAG usa),dados,constante,constante
+recall_at_100,Qualidade de busca,recall@100,dados,constante,constante
+query_time_avg_ms,Latência,Tempo médio de consulta (ms),dados,dados,dados
+query_time_total_s,Latência,Tempo total das consultas (s),dados,dados,dados
+lat_n,Latência,Consultas medidas,constante,constante,constante
+lat_mean_ms,Latência,Latência média (ms),dados,dados,dados
+lat_p50_ms,Latência,Latência p50 (ms),dados,dados,dados
+lat_p95_ms,Latência,Latência p95 (ms),dados,dados,dados
+lat_p99_ms,Latência,Latência p99 (ms),dados,dados,dados
+lat_max_ms,Latência,Latência máxima (ms),dados,dados,dados
+reach_s,Alcançabilidade,Tempo da medição de alcance (s),dados,dados,dados
+reach_queries,Alcançabilidade,Consultas de alcance,constante,constante,constante
+unreach_q0,Alcançabilidade,Inalcançáveis (consulta 0),dados,constante,constante
+unreach_q0_rate,Alcançabilidade,Taxa de inalcançáveis (consulta 0),dados,constante,constante
+unreach_union,Alcançabilidade,Inalcançáveis (união de 5 consultas),dados,constante,constante
+unreach_union_rate,Alcançabilidade,Taxa de inalcançáveis (união),dados,constante,constante
+reach_found_min,Alcançabilidade,Pontos encontrados (mín.),dados,constante,constante
+reach_found_max,Alcançabilidade,Pontos encontrados (máx.),dados,constante,constante
+unreach_new,Alcançabilidade,Novos inalcançáveis,dados,constante,constante
+unreach_recovered,Alcançabilidade,Inalcançáveis recuperados,dados,constante,constante
+unreach_persistent,Alcançabilidade,Inalcançáveis persistentes,dados,constante,constante
+unreach_ever,Alcançabilidade,Já inalcançáveis alguma vez (acumulado),dados,constante,constante
+self_n,Qualidade de busca,Auto-busca: amostra,constante,constante,constante
+self_miss_top1,Qualidade de busca,Auto-busca: falhas top-1,dados,constante,constante
+self_miss_rate_top1,Qualidade de busca,Auto-busca: taxa de falha top-1,dados,constante,constante
+self_miss_top10,Qualidade de busca,Auto-busca: falhas top-10,dados,constante,constante
+self_dup_hits,Qualidade de busca,Auto-busca: duplicatas,constante,constante,constante
+self_s,Qualidade de busca,Auto-busca: tempo (s),dados,dados,dados
+coll_status,Qdrant: coleção e segmentos,Status da coleção,vazia,vazia,vazia
+coll_optimizer_status,Qdrant: coleção e segmentos,Status do otimizador,vazia,vazia,vazia
+coll_points,Qdrant: coleção e segmentos,Pontos na coleção,constante,constante,constante
+coll_indexed_vectors,Qdrant: coleção e segmentos,Vetores indexados (coleção),dados,constante,constante
+coll_segments,Qdrant: coleção e segmentos,Segmentos (coleção),dados,dados,constante
+seg_total,Qdrant: coleção e segmentos,Segmentos,dados,dados,constante
+seg_plain,Qdrant: coleção e segmentos,Segmentos sem índice (plain),dados,dados,constante
+seg_indexed,Qdrant: coleção e segmentos,Segmentos com HNSW,dados,constante,constante
+seg_appendable,Qdrant: coleção e segmentos,Segmentos que aceitam escrita,dados,dados,constante
+seg_points,Qdrant: coleção e segmentos,Pontos nos segmentos,dados,dados,constante
+seg_vectors,Qdrant: coleção e segmentos,Vetores nos segmentos (vivos + deletados),dados,dados,constante
+seg_indexed_vectors,Qdrant: coleção e segmentos,Vetores indexados nos segmentos,dados,constante,constante
+seg_deleted_vectors,Qdrant: coleção e segmentos,Vetores deletados pendentes,dados,dados,constante
+seg_deferred_points,Qdrant: coleção e segmentos,Pontos adiados,constante,constante,constante
+seg_deleted_deferred_points,Qdrant: coleção e segmentos,Pontos adiados deletados,constante,constante,constante
+seg_vectors_mb,Qdrant: coleção e segmentos,Vetores (MB),dados,dados,constante
+seg_ram_mb,Qdrant: coleção e segmentos,Segmentos em RAM (MB),constante,constante,constante
+seg_disk_mb,Qdrant: coleção e segmentos,Segmentos em disco (MB),constante,constante,constante
+seg_max_points,Qdrant: coleção e segmentos,Maior segmento (pontos),dados,dados,constante
+seg_min_points_nonempty,Qdrant: coleção e segmentos,Menor segmento não vazio (pontos),dados,dados,constante
+seg_max_deleted_ratio,Qdrant: coleção e segmentos,Maior fração de deletados num segmento,dados,dados,constante
+seg_points_in_plain,Qdrant: coleção e segmentos,Pontos em segmentos sem índice,dados,dados,constante
+seg_points_in_indexed,Qdrant: coleção e segmentos,Pontos em segmentos com HNSW,dados,constante,constante
+shard_status,Qdrant: coleção e segmentos,Status do shard,vazia,vazia,vazia
+shard_points,Qdrant: coleção e segmentos,Pontos no shard,constante,constante,constante
+shard_vectors,Qdrant: coleção e segmentos,Vetores no shard,dados,dados,constante
+shard_vectors_mb,Qdrant: coleção e segmentos,Vetores do shard (MB),dados,dados,constante
+shard_total_optimized_points,Qdrant: otimizador,Pontos otimizados (acumulado),dados,dados,constante
+shard_update_queue_len,Qdrant: otimizador,Fila de updates do shard,constante,constante,constante
+shard_update_op_num,Qdrant: otimizador,Número da operação de update,dados,dados,constante
+opt_count_total,Qdrant: otimizador,count total,dados,dados,constante
+opt_total_duration_s,Qdrant: otimizador,total duration s,dados,dados,constante
+opt_avg_duration_ms,Qdrant: otimizador,avg duration ms,dados,dados,constante
+opt_max_duration_ms,Qdrant: otimizador,max duration ms,dados,dados,constante
+opt_log_len,Qdrant: otimizador,log len,dados,dados,constante
+opt_log_running,Qdrant: otimizador,log running,dados,dados,constante
+opt_new_indexing,Qdrant: otimizador,new indexing,dados,constante,dados
+opt_new_merge,Qdrant: otimizador,new merge,dados,dados,constante
+opt_new_vacuum,Qdrant: otimizador,new vacuum,dados,dados,constante
+opt_new_other,Qdrant: otimizador,new other,constante,constante,constante
+opt_new_done,Qdrant: otimizador,new done,dados,dados,dados
+opt_new_cancelled,Qdrant: otimizador,new cancelled,constante,constante,constante
+opt_new_error,Qdrant: otimizador,new error,constante,constante,constante
+opt_new_duration_s,Qdrant: otimizador,new duration s,dados,dados,dados
+jemalloc_active_mb,Memória do jemalloc,active mb,dados,dados,dados
+jemalloc_allocated_mb,Memória do jemalloc,allocated mb,dados,dados,dados
+jemalloc_metadata_mb,Memória do jemalloc,metadata mb,dados,dados,dados
+jemalloc_resident_mb,Memória do jemalloc,resident mb,dados,dados,dados
+jemalloc_retained_mb,Memória do jemalloc,retained mb,dados,dados,dados
+hw_cpu,Processo do Qdrant,cpu,dados,dados,dados
+hw_vector_io_read_mb,Processo do Qdrant,vector io read mb,constante,constante,constante
+hw_vector_io_write_mb,Processo do Qdrant,vector io write mb,dados,dados,constante
+hw_payload_io_read_mb,Processo do Qdrant,payload io read mb,constante,constante,constante
+hw_payload_io_write_mb,Processo do Qdrant,payload io write mb,dados,dados,constante
+proc_threads,Processo do Qdrant,Threads (telemetria),dados,dados,dados
+proc_open_fds,Processo do Qdrant,Descritores abertos (telemetria),dados,dados,constante
+proc_open_mmaps,Processo do Qdrant,Mapeamentos abertos (telemetria),dados,dados,dados
+proc_minor_page_faults,Processo do Qdrant,Page faults menores (telemetria),dados,dados,dados
+proc_major_page_faults,Processo do Qdrant,Page faults maiores (telemetria),dados,dados,dados
+proc_cpu_cores_used,Processo do Qdrant,Núcleos de CPU em uso (telemetria),dados,dados,dados
+running_optimizations,Qdrant: otimizador,Otimizações em andamento,dados,dados,constante
+update_queue_deferred_points,Qdrant: otimizador,Pontos adiados na fila,constante,constante,constante
+container_mem_mb,Container (sessão inteira no modo binário),mem mb,dados,dados,dados
+container_mem_anon_mb,Container (sessão inteira no modo binário),mem anon mb,dados,dados,dados
+container_mem_file_mb,Container (sessão inteira no modo binário),mem file mb,dados,dados,dados
+container_mem_kernel_mb,Container (sessão inteira no modo binário),mem kernel mb,dados,dados,dados
+container_slab_reclaimable_mb,Container (sessão inteira no modo binário),slab reclaimable mb,dados,dados,dados
+container_slab_unreclaimable_mb,Container (sessão inteira no modo binário),slab unreclaimable mb,dados,dados,dados
+container_sock_mb,Container (sessão inteira no modo binário),sock mb,dados,dados,dados
+container_pagetables_mb,Container (sessão inteira no modo binário),pagetables mb,dados,dados,dados
+container_cpu_s,Container (sessão inteira no modo binário),cpu s,dados,dados,dados
+container_io_read_mb,Container (sessão inteira no modo binário),io read mb,dados,dados,dados
+container_io_write_mb,Container (sessão inteira no modo binário),io write mb,dados,dados,dados
+qdrant_pid,Host e cliente,qdrant_pid,constante,constante,constante
+qdrant_rss_mb,Processo do Qdrant,RSS do servidor (MB),dados,dados,dados
+qdrant_vms_mb,Processo do Qdrant,Memória virtual do servidor (MB),dados,dados,dados
+qdrant_threads,Processo do Qdrant,Threads do servidor,dados,dados,dados
+qdrant_open_files,Processo do Qdrant,Arquivos abertos do servidor,dados,dados,constante
+qdrant_mmaps,Processo do Qdrant,Mapeamentos de memória do servidor,dados,dados,dados
+qdrant_minflt,Processo do Qdrant,Page faults menores (acumulado),dados,dados,dados
+qdrant_majflt,Processo do Qdrant,Page faults maiores (acumulado),dados,dados,dados
+qdrant_cpu_s,Processo do Qdrant,"CPU do servidor (s, acumulado)",dados,dados,dados
+host_cpu_pct,Host e cliente,CPU do host (%),dados,dados,dados
+host_mem_used_pct,Host e cliente,Memória do host usada (%),dados,dados,dados
+host_swap_used_mb,Host e cliente,Swap usada (MB),dados,dados,dados
+host_load1,Host e cliente,Load average 1 min,dados,dados,dados
+storage_disk_mb,Qdrant: coleção e segmentos,Disco do storage (MB),dados,dados,dados
+client_rss_mb,Host e cliente,RSS do cliente Python (MB),dados,dados,dados
+telemetry_error,Host e cliente,Erro na telemetria,vazia,vazia,vazia
+metrics_error,Host e cliente,Erro na coleta de métricas,vazia,vazia,vazia

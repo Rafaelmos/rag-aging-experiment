@@ -3,6 +3,9 @@
 Uso:
     python -m xiao_gist.plot_columns --run-name w24_pdfs_s42
     python -m xiao_gist.plot_columns --run-name w24_pdfs_s42 --conditions w_default w_control
+    python -m xiao_gist.plot_columns --run-name q24_pdfs_s42 --conditions q_default q_default_thr10k q_control
+
+Cenários q_* (Qdrant) usam os grupos e a figura de comparação do Qdrant; os w_* ficam como antes.
 
 Saída em data/xiao_gist/<run>/graficos/:
     <cenário>/NN_<grupo>.png       uma figura por grupo de colunas (todas as colunas)
@@ -26,7 +29,8 @@ from matplotlib.lines import Line2D  # noqa: E402
 
 SURF, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
 RAW, MEAN = "#b7d3f6", "#2a78d6"
-COND_COLOR = {"w_default": "#2a78d6", "w_control": "#eb6834"}
+COND_COLOR = {"w_default": "#2a78d6", "w_control": "#eb6834",
+              "q_default": "#2a78d6", "q_control": "#eb6834", "q_default_thr10k": "#1baf7a"}
 
 SKIP = {"iteration", "ts_start_epoch", "ts_end_epoch", "server_pid"}  # eixo/identificadores
 
@@ -106,11 +110,68 @@ DESC = {
     "host_load1": ("Host e cliente", "Load average 1 min"),
     "metrics_error": ("Host e cliente", "Erro na coleta de métricas"),
 }
-GROUP_ORDER = ["Tempo e carga", "Qualidade de busca", "Alcançabilidade", "Latência", "Weaviate",
-               "Memória do Go", "Processo do Weaviate", "Host e cliente",
-               "Container (sessão inteira no modo binário)"]
+# Qdrant (cenários q_*): colunas próprias, ou que no Qdrant pertencem a outro grupo.
+Q_DESC = {
+    "wait_optimizer_s": ("Tempo e carga", "Espera pelo otimizador (s)"),
+    "wait_optimizer_ok": ("Tempo e carga", "Otimizador ocioso na espera"),
+    "coll_status": ("Qdrant: coleção e segmentos", "Status da coleção"),
+    "coll_optimizer_status": ("Qdrant: coleção e segmentos", "Status do otimizador"),
+    "coll_points": ("Qdrant: coleção e segmentos", "Pontos na coleção"),
+    "coll_indexed_vectors": ("Qdrant: coleção e segmentos", "Vetores indexados (coleção)"),
+    "coll_segments": ("Qdrant: coleção e segmentos", "Segmentos (coleção)"),
+    "seg_total": ("Qdrant: coleção e segmentos", "Segmentos"),
+    "seg_plain": ("Qdrant: coleção e segmentos", "Segmentos sem índice (plain)"),
+    "seg_indexed": ("Qdrant: coleção e segmentos", "Segmentos com HNSW"),
+    "seg_appendable": ("Qdrant: coleção e segmentos", "Segmentos que aceitam escrita"),
+    "seg_points": ("Qdrant: coleção e segmentos", "Pontos nos segmentos"),
+    "seg_vectors": ("Qdrant: coleção e segmentos", "Vetores nos segmentos (vivos + deletados)"),
+    "seg_indexed_vectors": ("Qdrant: coleção e segmentos", "Vetores indexados nos segmentos"),
+    "seg_deleted_vectors": ("Qdrant: coleção e segmentos", "Vetores deletados pendentes"),
+    "seg_deferred_points": ("Qdrant: coleção e segmentos", "Pontos adiados"),
+    "seg_deleted_deferred_points": ("Qdrant: coleção e segmentos", "Pontos adiados deletados"),
+    "seg_vectors_mb": ("Qdrant: coleção e segmentos", "Vetores (MB)"),
+    "seg_ram_mb": ("Qdrant: coleção e segmentos", "Segmentos em RAM (MB)"),
+    "seg_disk_mb": ("Qdrant: coleção e segmentos", "Segmentos em disco (MB)"),
+    "seg_max_points": ("Qdrant: coleção e segmentos", "Maior segmento (pontos)"),
+    "seg_min_points_nonempty": ("Qdrant: coleção e segmentos", "Menor segmento não vazio (pontos)"),
+    "seg_max_deleted_ratio": ("Qdrant: coleção e segmentos", "Maior fração de deletados num segmento"),
+    "seg_points_in_plain": ("Qdrant: coleção e segmentos", "Pontos em segmentos sem índice"),
+    "seg_points_in_indexed": ("Qdrant: coleção e segmentos", "Pontos em segmentos com HNSW"),
+    "shard_status": ("Qdrant: coleção e segmentos", "Status do shard"),
+    "shard_points": ("Qdrant: coleção e segmentos", "Pontos no shard"),
+    "shard_vectors": ("Qdrant: coleção e segmentos", "Vetores no shard"),
+    "shard_vectors_mb": ("Qdrant: coleção e segmentos", "Vetores do shard (MB)"),
+    "shard_total_optimized_points": ("Qdrant: otimizador", "Pontos otimizados (acumulado)"),
+    "shard_update_queue_len": ("Qdrant: otimizador", "Fila de updates do shard"),
+    "shard_update_op_num": ("Qdrant: otimizador", "Número da operação de update"),
+    "running_optimizations": ("Qdrant: otimizador", "Otimizações em andamento"),
+    "update_queue_deferred_points": ("Qdrant: otimizador", "Pontos adiados na fila"),
+    "storage_disk_mb": ("Qdrant: coleção e segmentos", "Disco do storage (MB)"),
+    "proc_threads": ("Processo do Qdrant", "Threads (telemetria)"),
+    "proc_open_fds": ("Processo do Qdrant", "Descritores abertos (telemetria)"),
+    "proc_open_mmaps": ("Processo do Qdrant", "Mapeamentos abertos (telemetria)"),
+    "proc_minor_page_faults": ("Processo do Qdrant", "Page faults menores (telemetria)"),
+    "proc_major_page_faults": ("Processo do Qdrant", "Page faults maiores (telemetria)"),
+    "proc_cpu_cores_used": ("Processo do Qdrant", "Núcleos de CPU em uso (telemetria)"),
+    "qdrant_rss_mb": ("Processo do Qdrant", "RSS do servidor (MB)"),
+    "qdrant_vms_mb": ("Processo do Qdrant", "Memória virtual do servidor (MB)"),
+    "qdrant_threads": ("Processo do Qdrant", "Threads do servidor"),
+    "qdrant_open_files": ("Processo do Qdrant", "Arquivos abertos do servidor"),
+    "qdrant_mmaps": ("Processo do Qdrant", "Mapeamentos de memória do servidor"),
+    "qdrant_minflt": ("Processo do Qdrant", "Page faults menores (acumulado)"),
+    "qdrant_majflt": ("Processo do Qdrant", "Page faults maiores (acumulado)"),
+    "qdrant_cpu_s": ("Processo do Qdrant", "CPU do servidor (s, acumulado)"),
+    "telemetry_error": ("Host e cliente", "Erro na telemetria"),
+}
+Q_PREFIX = [("opt_", "Qdrant: otimizador"), ("jemalloc_", "Memória do jemalloc"),
+            ("hw_", "Processo do Qdrant"), ("seg_", "Qdrant: coleção e segmentos")]
 
-# métricas da figura de comparação (coluna, título curto)
+GROUP_ORDER = ["Tempo e carga", "Qualidade de busca", "Alcançabilidade", "Latência", "Weaviate",
+               "Qdrant: coleção e segmentos", "Qdrant: otimizador",
+               "Memória do Go", "Memória do jemalloc", "Processo do Weaviate", "Processo do Qdrant",
+               "Host e cliente", "Container (sessão inteira no modo binário)"]
+
+# métricas da figura de comparação (coluna, título curto), por motor
 KEY = [
     ("proc_resident_mb", "Memória residente (MB)"),
     ("go_heap_inuse_mb", "Heap do Go em uso (MB)"),
@@ -121,9 +182,31 @@ KEY = [
     ("recall_at_10", "recall@10"),
     ("unreach_ever", "Já inalcançáveis alguma vez"),
 ]
+Q_KEY = [
+    ("qdrant_rss_mb", "Memória residente (MB)"),
+    ("jemalloc_active_mb", "jemalloc em uso (MB)"),
+    ("qdrant_mmaps", "Mapeamentos de memória"),
+    ("seg_deleted_vectors", "Vetores deletados pendentes"),
+    ("storage_disk_mb", "Disco (GB)"),
+    ("lat_p99_ms", "Latência p99 (ms)"),
+    ("recall_at_10", "recall@10"),
+    ("unreach_ever", "Já inalcançáveis alguma vez"),
+]
+SCALE = {"w_vector_index_size": 1e6}           # Weaviate: posições -> milhões
+Q_SCALE = {"storage_disk_mb": 1e3}             # Qdrant: MB -> GB (chega a ~80 GB)
 
 
-def describe(col: str) -> tuple[str, str]:
+def is_qdrant(cond: str) -> bool:
+    return cond.startswith("q_")
+
+
+def describe(col: str, cond: str = "") -> tuple[str, str]:
+    if is_qdrant(cond):
+        if col in Q_DESC:
+            return Q_DESC[col]
+        for prefix, group in Q_PREFIX:
+            if col.startswith(prefix):
+                return group, col.removeprefix(prefix).replace("_", " ")
     if col in DESC:
         return DESC[col]
     if col.startswith("container_"):
@@ -163,7 +246,7 @@ def plot_group(d, cond, run, group, cols, out):
     hmax = max(d._h.iloc[-1], 0.1)
     for ax, c in zip(axes.flat, cols):
         style(ax, hmax)
-        ax.set_title(f"{describe(c)[1]}\n{c}", fontsize=9, loc="left", color=INK)
+        ax.set_title(f"{describe(c, cond)[1]}\n{c}", fontsize=9, loc="left", color=INK)
         s = pd.to_numeric(d[c], errors="coerce")
         st = status(s)
         if st == "vazia":
@@ -191,15 +274,17 @@ def plot_group(d, cond, run, group, cols, out):
 def plot_comparison(runs, run, out):
     fig, axes = plt.subplots(2, 4, figsize=(18, 8.2), facecolor=SURF)
     hmax = max(d._h.iloc[-1] for d in runs.values())
-    for ax, (c, title) in zip(axes.flat, KEY):
+    q = all(is_qdrant(c) for c in runs)
+    key, scale = (Q_KEY, Q_SCALE) if q else (KEY, SCALE)
+    for ax, (c, title) in zip(axes.flat, key):
         style(ax, hmax)
         ax.set_title(title, fontsize=11, loc="left", color=INK)
         for cond, d in runs.items():
             if c not in d:
                 continue
             s = pd.to_numeric(d[c], errors="coerce")
-            if c == "w_vector_index_size":
-                s = s / 1e6
+            if c in scale:
+                s = s / scale[c]
             hourly = s.groupby(d._h.astype(int)).mean()
             ax.plot(hourly.index + 0.5, hourly.values, color=COND_COLOR.get(cond, INK2), lw=2,
                     marker="o", ms=3.5, label=cond)
@@ -211,10 +296,13 @@ def plot_comparison(runs, run, out):
         if c == "recall_at_10":
             ax.set_ylim(0.99, 1.001)
         ax.ticklabel_format(axis="y", useOffset=False)
-    fig.suptitle(f"{run}: churn (w_default) × controle sem churn (w_control) — médias por hora",
+    churn = ", ".join(c for c in runs if not c.endswith("_control"))
+    control = ", ".join(c for c in runs if c.endswith("_control"))
+    fig.suptitle(f"{run}: churn ({churn}) × controle sem churn ({control}) — médias por hora",
                  x=0.01, ha="left", fontsize=14, fontweight="bold", color=INK)
     handles = [Line2D([], [], color=COND_COLOR[c], lw=2, marker="o", ms=4) for c in runs if c in COND_COLOR]
-    fig.legend(handles, [c for c in runs if c in COND_COLOR], loc="upper right", ncol=2, frameon=False)
+    fig.legend(handles, [c for c in runs if c in COND_COLOR], loc="upper right", ncol=len(handles),
+               frameon=False)
     fig.tight_layout(rect=(0, 0, 1, 0.94), h_pad=2)
     fig.savefig(out, dpi=140, facecolor=SURF)
     plt.close(fig)
@@ -236,12 +324,12 @@ def main():
                 and not c.endswith("_iso") and c not in ("phase", "engine", "condition")]
         groups: dict[str, list[str]] = {}
         for c in cols:
-            g, desc = describe(c)
+            g, desc = describe(c, cond)
             groups.setdefault(g, []).append(c)
             index.setdefault(c, {"coluna": c, "grupo": g, "descricao": desc})[cond] = status(d[c])
         (base / cond).mkdir(parents=True, exist_ok=True)
         for i, g in enumerate([g for g in GROUP_ORDER if g in groups], 1):
-            slug = g.split(" (")[0].lower().replace(" ", "_").replace("ç", "c").replace("ã", "a") \
+            slug = g.split(" (")[0].lower().replace(":", "").replace(" ", "_").replace("ç", "c").replace("ã", "a") \
                 .replace("ó", "o").replace("ê", "e")
             out = base / cond / f"{i:02d}_{slug}.png"
             plot_group(d, cond, a.run_name, g, groups[g], out)
