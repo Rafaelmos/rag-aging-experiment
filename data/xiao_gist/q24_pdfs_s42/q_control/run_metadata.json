@@ -1,0 +1,156 @@
+{
+  "experiment": "v7 xiao_gist",
+  "condition": "q_control",
+  "condition_spec": {
+    "optimizers": {
+      "deleted_threshold": 0.2,
+      "vacuum_min_vector_number": 1000
+    },
+    "server_env": {},
+    "wait_optimizer": false,
+    "no_churn": true
+  },
+  "collection_config": {
+    "hnsw": {
+      "m": 32,
+      "ef_construct": 600,
+      "full_scan_threshold": 10
+    },
+    "optimizers": {
+      "deleted_threshold": 0.2,
+      "vacuum_min_vector_number": 1000,
+      "default_segment_number": 0,
+      "indexing_threshold": 1
+    }
+  },
+  "dataset": {
+    "base_path": "/home/rafaelmoura/pesquisas/laboratorios/lab-rag/rag-aging-experiment/qdrant24h/data/datasets/pdfs/pdfs_base.fvecs",
+    "query_path": "/home/rafaelmoura/pesquisas/laboratorios/lab-rag/rag-aging-experiment/qdrant24h/data/datasets/pdfs/pdfs_query.fvecs",
+    "n_base_file": 6990,
+    "n_base_used": 6990,
+    "n_queries_used": 60,
+    "dim": 384,
+    "groundtruth": "/home/rafaelmoura/pesquisas/laboratorios/lab-rag/rag-aging-experiment/qdrant24h/data/datasets/pdfs/gt_n6990_q60_k100.ivecs"
+  },
+  "params": {
+    "BASE_FILE": "pdfs_base.fvecs",
+    "COLLECTION": "xiao_gist",
+    "DATASET": "pdfs",
+    "DATASET_DIR": "./data/datasets/pdfs",
+    "DEFAULT_SEGMENT_NUMBER": 0,
+    "DELETE_BATCH": 10000,
+    "DELETE_FRACTION": 0.05,
+    "DISTANCE": "Euclid",
+    "EF_LADDER": [
+      50,
+      100,
+      200,
+      400,
+      800,
+      1600
+    ],
+    "EF_LADDER_EVERY": 100,
+    "GROUNDTRUTH_FILE": "pdfs_groundtruth.ivecs",
+    "HNSW_EF_CONSTRUCT": 600,
+    "HNSW_FULL_SCAN_THRESHOLD_KB": 10,
+    "HNSW_M": 32,
+    "ID_MODE": "alternate",
+    "INDEXING_THRESHOLD_KB": 1,
+    "ITERATIONS": 5000,
+    "LATENCY_SAMPLE": 200,
+    "N_BASE": 0,
+    "N_QUERIES": 0,
+    "OUTPUT_ROOT": "./data/xiao_gist",
+    "QDRANT_CONTAINER_NAME": "qdrant-xiao",
+    "QDRANT_GRPC_PORT": 6334,
+    "QDRANT_HOST": "127.0.0.1",
+    "QDRANT_HTTP_PORT": 6333,
+    "QDRANT_STORAGE_DIR": "/home/rafaelmoura/servicos/qdrant-xiao/q_control",
+    "QDRANT_TIMEOUT_S": 600,
+    "QUERY_BATCH": 100,
+    "QUERY_FILE": "pdfs_query.fvecs",
+    "RANDOM_SEED": 42,
+    "REACH_EVERY": 1,
+    "REACH_QUERIES": 5,
+    "RECALL_K": 100,
+    "SAVE_UNREACHABLE_EVERY": 50,
+    "SEARCH_EF": 800,
+    "SELF_FULL_EVERY": 0,
+    "SELF_SAMPLE": 2000,
+    "SELF_SAMPLE_EVERY": 10,
+    "SEQUENTIAL_QUERIES": true,
+    "UPSERT_BATCH": 1000,
+    "WAIT_OPTIMIZER": true,
+    "WAIT_OPTIMIZER_TIMEOUT_S": 3600,
+    "WEAVIATE_BATCH": 500,
+    "WEAVIATE_CLEANUP_TIMEOUT_S": 3600,
+    "WEAVIATE_COLLECTION": "XiaoGist",
+    "WEAVIATE_CONDITIONS": {
+      "w_cleanup": {
+        "cleanup_interval_seconds": 1,
+        "wait_cleanup": true
+      },
+      "w_default": {
+        "cleanup_interval_seconds": 300,
+        "wait_cleanup": false
+      },
+      "w_no_cleanup": {
+        "cleanup_interval_seconds": 100000000,
+        "wait_cleanup": false
+      },
+      "w_control": {
+        "cleanup_interval_seconds": 300,
+        "wait_cleanup": false,
+        "no_churn": true
+      }
+    },
+    "WEAVIATE_GRPC_PORT": 50051,
+    "WEAVIATE_HOST": "127.0.0.1",
+    "WEAVIATE_HTTP_PORT": 8080,
+    "WEAVIATE_METRICS_PORT": 2112,
+    "WEAVIATE_STORAGE_DIR": "",
+    "_DS_DEFAULTS": {
+      "gist": [
+        "./data/datasets/gist",
+        "gist_base.fvecs",
+        "gist_query.fvecs",
+        "gist_groundtruth.ivecs"
+      ],
+      "pdfs": [
+        "./data/datasets/pdfs",
+        "pdfs_base.fvecs",
+        "pdfs_query.fvecs",
+        "pdfs_groundtruth.ivecs"
+      ]
+    }
+  },
+  "iterations_requested": 100000000,
+  "server": {
+    "root": {
+      "title": "qdrant - vector search engine",
+      "version": "1.19.1",
+      "commit": "6ab21cac18ebb6f4ae29102c7f8f5cc11affd5de"
+    },
+    "app": {
+      "name": "qdrant",
+      "version": "1.19.1",
+      "startup": "2026-11-20T16:37:52.270Z"
+    }
+  },
+  "host": {
+    "platform": "Linux-7.2.15-200.fc44.x86_64-x86_64-with-glibc2.43",
+    "python": "3.14.10 (main, Oct 26 2026, 00:00:00) [GCC 16.2.1 20260819 (Red Hat 16.2.1-2)]",
+    "cpu_logical": 16,
+    "cpu_physical": 8,
+    "ram_gb": 16.09
+  },
+  "git_commit": "9c4610f23b1a077912a7cb9e5d51ec79c38a0c1b",
+  "written_at": "2026-11-20T16:37:57.060102+00:00",
+  "initial_load_s": 0.6386849880218506,
+  "initial_index_s": 2.0050361156463623,
+  "initial_index_ok": true,
+  "engine": "qdrant",
+  "duration_hours_requested": 24.0,
+  "sequential_queries": true,
+  "wait_optimizer": false
+}
