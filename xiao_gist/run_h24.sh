@@ -20,7 +20,7 @@
 #      ./xiao_gist/run_h24.sh DURATION_H=0.1 NAME=h_teste             # ensaio curto
 #
 #  OPÇÕES
-#      SCENARIOS="h_default h_control"   DURATION_H=24   SEED=42
+#      SCENARIOS="h_default h_control"   DURATION_H=24   SEED=42   PROFILE=xiao|padrao (XG_PROFILE)
 #      NAME=h24_<DATASET>_s<SEED>        DATASET=pdfs    MAX_RETRIES=5
 #      WEAVIATE_RUN=data/xiao_gist/w24_<DATASET>_s<SEED>
 #      QDRANT_RUN=data/xiao_gist/q24_<DATASET>_s<SEED>   (se existirem, entram na comparação)
@@ -32,6 +32,7 @@ SCENARIOS="h_default h_control"
 DURATION_H=24
 SEED=42
 NAME=""
+PROFILE="${XG_PROFILE:-xiao}"   # xiao = 1ª campanha; padrao = parâmetros de fábrica
 DATASET=pdfs
 MAX_RETRIES=5
 WEAVIATE_RUN=""
@@ -42,6 +43,7 @@ for arg in "$@"; do
     DURATION_H=*) DURATION_H="${arg#*=}" ;;
     SEED=*) SEED="${arg#*=}" ;;
     NAME=*) NAME="${arg#*=}" ;;
+    PROFILE=*) PROFILE="${arg#*=}" ;;
     DATASET=*) DATASET="${arg#*=}" ;;
     MAX_RETRIES=*) MAX_RETRIES="${arg#*=}" ;;
     WEAVIATE_RUN=*) WEAVIATE_RUN="${arg#*=}" ;;
@@ -50,10 +52,12 @@ for arg in "$@"; do
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
-[[ -z "$NAME" ]] && NAME="h24_${DATASET}_s${SEED}"
-[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="data/xiao_gist/w24_${DATASET}_s${SEED}"
-[[ -z "$QDRANT_RUN" ]] && QDRANT_RUN="data/xiao_gist/q24_${DATASET}_s${SEED}"
+case "$PROFILE" in xiao) SUF="" ;; padrao) SUF="def" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
+[[ -z "$NAME" ]] && NAME="h24${SUF}_${DATASET}_s${SEED}"
+[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="data/xiao_gist/w24${SUF}_${DATASET}_s${SEED}"
+[[ -z "$QDRANT_RUN" ]] && QDRANT_RUN="data/xiao_gist/q24${SUF}_${DATASET}_s${SEED}"
 cd "$(dirname "$0")/.."
+export XG_PROFILE="$PROFILE"
 export XG_SEED="$SEED" XG_DATASET="$DATASET"
 export XG_SEQUENTIAL_QUERIES=1          # mesma forma de medir dos bancos
 export XG_HNSWLIB_CHECKPOINT_EVERY=0    # checkpoint por tempo, não a cada 50 iterações
@@ -70,7 +74,7 @@ python -c "import numpy, hnswlib, pandas, scipy, matplotlib" 2>/dev/null || { sa
 if curl -sf "http://127.0.0.1:8080/v1/.well-known/ready" >/dev/null || curl -sf "http://127.0.0.1:6333/" >/dev/null; then
   say "AVISO: há um Weaviate ou Qdrant rodando; rodar junto distorce a comparação"
 fi
-say "início: cenários=[$SCENARIOS] duração=${DURATION_H}h cada, semente=$SEED, dataset=$DATASET, hnswlib $(python -c 'import hnswlib; print(getattr(hnswlib, "__version__", "?"))')"
+say "início: perfil=$PROFILE, cenários=[$SCENARIOS] duração=${DURATION_H}h cada, semente=$SEED, dataset=$DATASET, hnswlib $(python -c 'import hnswlib; print(getattr(hnswlib, "__version__", "?"))')"
 
 for sc in $SCENARIOS; do
   dir="$OUT/$sc"

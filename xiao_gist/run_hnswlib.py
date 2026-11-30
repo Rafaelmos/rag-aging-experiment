@@ -59,6 +59,18 @@ STRUCT_EVERY = int(os.environ.get("XG_STRUCT_EVERY", 100))
 CHECKPOINT_EVERY = int(os.environ.get("XG_HNSWLIB_CHECKPOINT_EVERY", 50))
 CHECKPOINT_S = float(os.environ.get("XG_HNSWLIB_CHECKPOINT_S", 0))
 THREADS = int(os.environ.get("XG_HNSWLIB_THREADS", -1))
+# Perfil (XG_PROFILE, ver config.py): no perfil padrao, M e ef_construction
+# ficam no padrão da biblioteca (16 e 200) e o ef de busca no padrão do
+# hnswlib (10; o knn_query usa internamente max(ef, k)). A escada de ef e a
+# busca de alcançabilidade (ef = N) continuam com ef explícito.
+SPACE = "l2" if config.DISTANCE_METRIC == "l2" else "cosine"
+HNSWLIB_DEFAULT_EF = 10
+
+
+def self_match(d):
+    """Distância ao 1º resultado indica o próprio vetor? (l2: exatamente 0,
+    como na campanha xiao; cosseno: 1 − cos deixa resíduo de float32)"""
+    return d == 0 if SPACE == "l2" else np.abs(d) <= 1e-6
 # 1 = recall, tempo médio e latências das mesmas consultas, uma a uma, como nos
 # bancos (run_h24.sh liga); 0 = recall em lote, como no controle positivo do v7
 SEQUENTIAL_QUERIES = os.environ.get("XG_SEQUENTIAL_QUERIES", "0").lower() in ("1", "true", "yes", "sim")
@@ -88,7 +100,7 @@ FIELDS = [
 
 
 def knn(index, vectors, k, ef):
-    index.set_ef(ef)
+    index.set_ef(HNSWLIB_DEFAULT_EF if ef is None else ef)
     t0 = time.perf_counter()
     labels, dists = index.knn_query(np.asarray(vectors, dtype=np.float32), k=k, num_threads=THREADS)
     return labels.astype(np.int64), dists, time.perf_counter() - t0
@@ -97,7 +109,7 @@ def knn(index, vectors, k, ef):
 def queries_sequential(index, queries, gt, n, ef, k):
     """Recall, tempo médio e latências das mesmas consultas, uma a uma e numa
     thread, como o run_weaviate.py e o run.py (XG_SEQUENTIAL_QUERIES=1)."""
-    index.set_ef(ef)
+    index.set_ef(HNSWLIB_DEFAULT_EF if ef is None else ef)
     ids, lat = [], []
     t_all = time.perf_counter()
     for v in queries:
@@ -193,7 +205,7 @@ def measure(index, ds, it, cur_id, prev_unreach, ever_unreach, out_dir, ef_log, 
         idx = rng_measure.choice(n, size=min(config.SELF_SAMPLE, n), replace=False)
         lab, dist, _ = knn(index, ds.base[idx], 10, config.SEARCH_EF)
         hit1 = lab[:, 0] == cur_id[idx]
-        dup = (~hit1) & (dist[:, 0] == 0)
+        dup = (~hit1) & self_match(dist[:, 0])
         miss1 = (~hit1) & ~dup
         miss10 = miss1 & ~(lab == cur_id[idx][:, None]).any(1)
         row.update({"self_n": len(idx), "self_miss_top1": int(miss1.sum()),
@@ -244,10 +256,11 @@ def truncate_csv(path: str, max_iteration: int) -> int:
 
 
 def build_index(ds, labels):
-    """Índice novo com os parâmetros do Xiao e os pontos atuais."""
-    index = hnswlib.Index(space="l2", dim=ds.dim)
-    index.init_index(max_elements=ds.n, M=config.HNSW_M, ef_construction=config.HNSW_EF_CONSTRUCT,
-                     random_seed=config.RANDOM_SEED, allow_replace_deleted=True)
+    """Índice novo com os parâmetros do perfil e os pontos atuais. Parâmetros
+    None (perfil padrao) não são passados: vale o padrão da biblioteca."""
+    index = hnswlib.Index(space=SPACE, dim=ds.dim)
+    opt = {k: v for k, v in (("M", config.HNSW_M), ("ef_construction", config.HNSW_EF_CONSTRUCT)) if v is not None}
+    index.init_index(max_elements=ds.n, random_seed=config.RANDOM_SEED, allow_replace_deleted=True, **opt)
     index.add_items(np.asarray(ds.base, dtype=np.float32), labels, num_threads=THREADS)
     return index
 
@@ -273,6 +286,7 @@ def main():
     no_churn = bool(CONDITIONS[args.condition].get("no_churn") or args.no_churn)
 
     out_dir = os.path.join(config.OUTPUT_ROOT, args.run_name, args.condition)
+    config.check_profile(out_dir)  # antes de apagar ou sobrescrever qualquer coisa
     os.makedirs(out_dir, exist_ok=True)
     ckpt = os.path.join(out_dir, "checkpoint.npz")
     idx_path = os.path.join(out_dir, "checkpoint_index.bin")
@@ -333,7 +347,7 @@ def main():
             index = build_index(ds, cur_id)  # grafo novo, mesmos vetores e rótulos atuais
             rec = {"rebuilt": True, "rebuild_s": round(time.time() - t0, 2)}
         else:
-            index = hnswlib.Index(space="l2", dim=ds.dim)
+            index = hnswlib.Index(space=SPACE, dim=ds.dim)
             index.load_index(idx_path, max_elements=n, allow_replace_deleted=True)
             rec = {"rebuilt": False, "load_s": round(time.time() - t0, 2)}
         if seg_start is None:
@@ -357,7 +371,10 @@ def main():
         index = build_index(ds, np.arange(n))
         build_s = time.time() - t0
         with open(os.path.join(out_dir, "run_metadata.json"), "w") as f:
-            json.dump({"engine": "hnswlib", "condition": args.condition,
+            json.dump({"engine": "hnswlib", "profile": config.PROFILE, "space": SPACE,
+                       "index_params": {"M": getattr(index, "M", None), "ef_construction": getattr(index, "ef_construction", None),
+                                        "ef_search": HNSWLIB_DEFAULT_EF if config.SEARCH_EF is None else config.SEARCH_EF},
+                       "condition": args.condition,
                        "hnswlib_version": getattr(hnswlib, "__version__", None),
                        "dataset": ds.source, "initial_build_s": build_s,
                        "duration_hours_requested": args.duration_hours or None,
