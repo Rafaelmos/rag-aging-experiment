@@ -54,20 +54,45 @@ GROUNDTRUTH_FILE = _env("XG_GROUNDTRUTH_FILE", _DS_DEFAULTS[DATASET][3])
 N_BASE = _env("XG_N_BASE", 0, int)
 N_QUERIES = _env("XG_N_QUERIES", 0, int)   # 0 = todas (1.000 no GIST)
 
+# --- Perfil de configuração do índice --------------------------------------
+# XG_PROFILE escolhe de onde vêm os parâmetros do índice e da busca:
+#   "xiao"   (padrão deste código): os valores de Xiao et al., iguais nos três
+#            motores (M = 32, ef_construction = 600, ef = 800, L2) e o limiar de
+#            indexação do Qdrant em 1 KB. É a configuração da 1ª campanha.
+#   "padrao" : nenhum desses parâmetros é enviado; cada motor usa o próprio
+#            padrão (Weaviate: M 32, ef_construction 128, ef dinâmico;
+#            Qdrant: m 16, ef_construct 100, limiar 10.000 KB, hnsw_ef = ef_construct;
+#            hnswlib: M 16, ef_construction 200, ef 10). A distância passa a
+#            ser cosseno, o padrão do Weaviate; Qdrant e hnswlib não têm padrão.
+# Qualquer parâmetro pode ser fixado à parte pela própria variável (por
+# exemplo XG_INDEXING_THRESHOLD_KB=1 com XG_PROFILE=padrao). O perfil e os
+# valores efetivos ficam no run_metadata.json de cada rodada.
+PROFILE = _env("XG_PROFILE", "xiao")
+if PROFILE not in ("xiao", "padrao"):
+    raise ValueError(f"XG_PROFILE inválido: {PROFILE!r} (use xiao ou padrao)")
+_XIAO = PROFILE == "xiao"
+
 # --- Índice HNSW -----------------------------------------------------------
+# None = não enviar o parâmetro (vale o padrão do motor).
 # [Xiao] GIST: M = 32, ef_construction = 600.
-HNSW_M = _env("XG_HNSW_M", 32, int)
-HNSW_EF_CONSTRUCT = _env("XG_HNSW_EF_CONSTRUCT", 600, int)
+HNSW_M = _env("XG_HNSW_M", 32 if _XIAO else None, int)
+HNSW_EF_CONSTRUCT = _env("XG_HNSW_EF_CONSTRUCT", 600 if _XIAO else None, int)
 # Mínimo aceito pela API (KB). Evita que o Qdrant troque HNSW por varredura
 # exata em segmentos pequenos, o que mascararia pontos inalcançáveis.
-HNSW_FULL_SCAN_THRESHOLD_KB = 10
-# [Xiao] distância L2 (hnswlib::L2Space).
-DISTANCE = "Euclid"
+HNSW_FULL_SCAN_THRESHOLD_KB = _env("XG_HNSW_FULL_SCAN_THRESHOLD_KB", 10 if _XIAO else None, int)
+# [Xiao] distância L2 (hnswlib::L2Space). "l2" (Qdrant: Euclid; Weaviate:
+# l2-squared) ou "cosine". Com os vetores normalizados do corpus, as duas
+# ordenam os vizinhos igual, então a verdade exata (L2) vale para ambas.
+DISTANCE_METRIC = _env("XG_DISTANCE", "l2" if _XIAO else "cosine")
+if DISTANCE_METRIC not in ("l2", "cosine"):
+    raise ValueError(f"XG_DISTANCE inválido: {DISTANCE_METRIC!r} (use l2 ou cosine)")
+DISTANCE = "Euclid" if DISTANCE_METRIC == "l2" else "Cosine"
 # Limiar (KB) para um segmento ganhar índice HNSW. 1 KB = indexa quase tudo,
 # como no hnswlib, onde todo ponto está no grafo. O padrão do Qdrant é
 # 10.000 KB (~2.600 vetores de 960 d ficariam fora do grafo, achados por
-# força bruta e, portanto, nunca inalcançáveis).
-INDEXING_THRESHOLD_KB = _env("XG_INDEXING_THRESHOLD_KB", 1, int)
+# força bruta e, portanto, nunca inalcançáveis). No corpus de PDFs (~10,5 MB
+# em vários segmentos), o padrão deixa o Qdrant sem grafo HNSW nenhum.
+INDEXING_THRESHOLD_KB = _env("XG_INDEXING_THRESHOLD_KB", 1 if _XIAO else None, int)
 # Número alvo de segmentos. 0 = automático (o Qdrant escolhe pelo nº de CPUs),
 # o que muda de máquina para máquina. Fixe um valor para comparar máquinas;
 # o número efetivo fica registrado em seg_total a cada iteração.
@@ -97,7 +122,9 @@ WAIT_OPTIMIZER_TIMEOUT_S = _env("XG_WAIT_OPTIMIZER_TIMEOUT_S", 3600, int)
 # --- Medições --------------------------------------------------------------
 # [Xiao] recall@100 com ef = 800 sobre todas as consultas.
 RECALL_K = _env("XG_RECALL_K", 100, int)
-SEARCH_EF = _env("XG_SEARCH_EF", 800, int)
+# None (perfil padrao) = ef padrão de cada motor na busca. A escada de ef e a
+# busca exaustiva de alcançabilidade continuam com ef explícito (são medição).
+SEARCH_EF = _env("XG_SEARCH_EF", 800 if _XIAO else None, int)
 # [Xiao] inalcançáveis = N − pontos devolvidos por uma busca exaustiva
 # (ef = k = 1.000.000) a partir da primeira consulta. Aqui também se usa a
 # união das primeiras REACH_QUERIES consultas, para robustez.
@@ -123,6 +150,27 @@ SAVE_UNREACHABLE_EVERY = _env("XG_SAVE_UNREACHABLE_EVERY", 50, int)
 
 # --- Saída -----------------------------------------------------------------
 OUTPUT_ROOT = _env("XG_OUTPUT_ROOT", "./data/xiao_gist")
+
+
+def check_profile(out_dir: str) -> None:
+    """Impede misturar perfis na mesma pasta de rodada.
+
+    Se out_dir já tem um run_metadata.json de outro perfil (os da 1ª campanha
+    não registravam perfil e contam como "xiao"), para antes de qualquer
+    arquivo ser apagado ou sobrescrito. Use outro --run-name/NAME."""
+    import json
+    path = os.path.join(out_dir, "run_metadata.json")
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return
+    prev = old.get("profile") or (old.get("params") or {}).get("PROFILE") or "xiao"
+    if prev != PROFILE:
+        raise SystemExit(f"[config] {out_dir} é de uma rodada com XG_PROFILE={prev}, e esta usa "
+                         f"XG_PROFILE={PROFILE}. Use outro nome de rodada (ex.: sufixo 'def').")
 
 
 # --- Condições do otimizador ----------------------------------------------

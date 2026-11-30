@@ -22,6 +22,7 @@ import numpy as np
 from qdrant_client import QdrantClient, models
 
 from . import config
+from .qdrant_ops import is_self_match
 
 
 def _requests(vectors, k, ef):
@@ -166,7 +167,7 @@ def self_search(c: QdrantClient, base, idx: np.ndarray, cur_id: np.ndarray, n: i
             target = cur_id[j]
             if len(row) and row[0] == target:
                 continue
-            if len(row) and sc[0] == 0.0:
+            if len(row) and is_self_match(sc[0]):
                 dup += 1
                 continue
             miss1 += 1

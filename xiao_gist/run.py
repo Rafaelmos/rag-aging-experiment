@@ -128,6 +128,7 @@ def write_metadata(out_dir, args, ds, coll_cfg, extra):
     import psutil
     meta = {
         "experiment": "v7 xiao_gist",
+        "profile": config.PROFILE,
         "condition": args.condition,
         "condition_spec": config.CONDITIONS[args.condition],
         "collection_config": coll_cfg,
@@ -232,6 +233,7 @@ def main():
     cond = config.CONDITIONS[args.condition]
     no_churn = bool(cond.get("no_churn", False) or args.no_churn)
     out_dir = os.path.join(config.OUTPUT_ROOT, args.run_name, args.condition)
+    config.check_profile(out_dir)  # antes de apagar ou sobrescrever qualquer coisa
     os.makedirs(out_dir, exist_ok=True)
     ckpt_path = os.path.join(out_dir, "checkpoint.npz")
 

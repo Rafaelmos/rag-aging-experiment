@@ -29,6 +29,7 @@ def create_collection(c: QdrantClient, dim: int, condition: str, recreate: bool 
         if not recreate:
             raise RuntimeError(f"coleção {config.COLLECTION} já existe (use --recreate)")
         c.delete_collection(config.COLLECTION)
+    # Campos None não são enviados: o Qdrant usa o próprio padrão (perfil padrao).
     hnsw = models.HnswConfigDiff(
         m=config.HNSW_M,
         ef_construct=config.HNSW_EF_CONSTRUCT,
@@ -44,13 +45,29 @@ def create_collection(c: QdrantClient, dim: int, condition: str, recreate: bool 
         indexing_threshold=cond.get("indexing_threshold_kb", config.INDEXING_THRESHOLD_KB),
         default_segment_number=config.DEFAULT_SEGMENT_NUMBER,
     )
+    distance = models.Distance.EUCLID if config.DISTANCE_METRIC == "l2" else models.Distance.COSINE
     c.create_collection(
         config.COLLECTION,
-        vectors_config=models.VectorParams(size=dim, distance=models.Distance.EUCLID),
+        vectors_config=models.VectorParams(size=dim, distance=distance),
         hnsw_config=hnsw,
         optimizers_config=opt,
     )
-    return {"hnsw": hnsw.model_dump(exclude_none=True), "optimizers": opt.model_dump(exclude_none=True)}
+    out = {"profile": config.PROFILE, "distance": distance.value,
+           "hnsw": hnsw.model_dump(exclude_none=True), "optimizers": opt.model_dump(exclude_none=True)}
+    try:  # configuração efetiva, com os padrões que o servidor preencheu
+        cc = c.get_collection(config.COLLECTION).config
+        out["effective"] = {"hnsw": cc.hnsw_config.model_dump(), "optimizers": cc.optimizer_config.model_dump()}
+    except Exception as exc:  # a medição não depende disto
+        out["effective"] = {"error": str(exc)[:200]}
+    return out
+
+
+def is_self_match(score: float) -> bool:
+    """O resultado é o próprio vetor (distância 0)? Com Euclid o score é a
+    distância (0); com Cosine é a similaridade (1)."""
+    if config.DISTANCE_METRIC == "l2":
+        return score == 0.0  # como sempre foi medido na campanha xiao
+    return score >= 1 - 1e-6  # cosseno em float32 raramente dá exatamente 1
 
 
 def upsert(c: QdrantClient, ids: np.ndarray, vectors: np.ndarray, batch: int) -> None:

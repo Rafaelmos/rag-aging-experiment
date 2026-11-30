@@ -25,7 +25,7 @@
 #      ./xiao_gist/run_q24.sh SCENARIOS=q_default_thr10k                # experimento de suporte
 #
 #  OPÇÕES
-#      SCENARIOS="q_default q_control"   DURATION_H=24   SEED=42
+#      SCENARIOS="q_default q_control"   DURATION_H=24   SEED=42   PROFILE=xiao|padrao (XG_PROFILE)
 #      NAME=q24_<DATASET>_s<SEED>        DATASET=pdfs
 #      QDRANT_BIN=$HOME/servicos/qdrant-bin/qdrant
 #      STORAGE_ROOT=$HOME/servicos/qdrant-xiao     MAX_RETRIES=5
@@ -40,6 +40,7 @@ SCENARIOS="q_default q_control"
 DURATION_H=24
 SEED=42
 NAME=""
+PROFILE="${XG_PROFILE:-xiao}"   # xiao = 1ª campanha; padrao = parâmetros de fábrica
 DATASET=pdfs
 QDRANT_BIN="$HOME/servicos/qdrant-bin/qdrant"
 STORAGE_ROOT="$HOME/servicos/qdrant-xiao"
@@ -51,6 +52,7 @@ for arg in "$@"; do
     DURATION_H=*) DURATION_H="${arg#*=}" ;;
     SEED=*) SEED="${arg#*=}" ;;
     NAME=*) NAME="${arg#*=}" ;;
+    PROFILE=*) PROFILE="${arg#*=}" ;;
     DATASET=*) DATASET="${arg#*=}" ;;
     QDRANT_BIN=*) QDRANT_BIN="${arg#*=}" ;;
     STORAGE_ROOT=*) STORAGE_ROOT="${arg#*=}" ;;
@@ -60,9 +62,11 @@ for arg in "$@"; do
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
-[[ -z "$NAME" ]] && NAME="q24_${DATASET}_s${SEED}"
-[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="data/xiao_gist/w24_${DATASET}_s${SEED}"
+case "$PROFILE" in xiao) SUF="" ;; padrao) SUF="def" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
+[[ -z "$NAME" ]] && NAME="q24${SUF}_${DATASET}_s${SEED}"
+[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="data/xiao_gist/w24${SUF}_${DATASET}_s${SEED}"
 cd "$(dirname "$0")/.."
+export XG_PROFILE="$PROFILE"
 export XG_SEED="$SEED"
 # mesma forma de medir do run_weaviate.py
 export XG_SEQUENTIAL_QUERIES=1   # recall, tempo e latências das mesmas 60 consultas, uma a uma
@@ -86,7 +90,7 @@ if curl -sf "http://127.0.0.1:8080/v1/.well-known/ready" >/dev/null; then
   say "AVISO: há um Weaviate rodando; rodar os dois juntos distorce a comparação"
 fi
 FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
-say "início: cenários=[$SCENARIOS] duração=${DURATION_H}h cada, semente=$SEED, dataset=$DATASET, disco livre=${FREE_GB}GB, $("$QDRANT_BIN" --version 2>/dev/null | head -1)"
+say "início: perfil=$PROFILE, cenários=[$SCENARIOS] duração=${DURATION_H}h cada, semente=$SEED, dataset=$DATASET, disco livre=${FREE_GB}GB, $("$QDRANT_BIN" --version 2>/dev/null | head -1)"
 
 for sc in $SCENARIOS; do
   dir="$OUT/$sc"
