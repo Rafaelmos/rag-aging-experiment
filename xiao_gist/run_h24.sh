@@ -52,17 +52,17 @@ for arg in "$@"; do
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
-case "$PROFILE" in xiao) SUF="" ;; padrao) SUF="def" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
+case "$PROFILE" in xiao) SUF="" ; ROOT="data/xiao_gist" ;; padrao) SUF="def" ; ROOT="results" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
 [[ -z "$NAME" ]] && NAME="h24${SUF}_${DATASET}_s${SEED}"
-[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="data/xiao_gist/w24${SUF}_${DATASET}_s${SEED}"
-[[ -z "$QDRANT_RUN" ]] && QDRANT_RUN="data/xiao_gist/q24${SUF}_${DATASET}_s${SEED}"
+[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="$ROOT/w24${SUF}_${DATASET}_s${SEED}"
+[[ -z "$QDRANT_RUN" ]] && QDRANT_RUN="$ROOT/q24${SUF}_${DATASET}_s${SEED}"
 cd "$(dirname "$0")/.."
-export XG_PROFILE="$PROFILE"
+export XG_PROFILE="$PROFILE" XG_OUTPUT_ROOT="$ROOT"
 export XG_SEED="$SEED" XG_DATASET="$DATASET"
 export XG_SEQUENTIAL_QUERIES=1          # mesma forma de medir dos bancos
 export XG_HNSWLIB_CHECKPOINT_EVERY=0    # checkpoint por tempo, não a cada 50 iterações
 export XG_HNSWLIB_CHECKPOINT_S="${XG_HNSWLIB_CHECKPOINT_S:-300}"
-OUT="data/xiao_gist/$NAME"
+OUT="$ROOT/$NAME"
 mkdir -p "$OUT"
 LOG="$OUT/run_h24.log"
 

@@ -109,7 +109,7 @@ start_qdrant() {
   fail "Qdrant não respondeu em 60 s"
 }
 
-mkdir -p "$STORAGE_ROOT" "data/xiao_gist/$NAME"
+mkdir -p "$STORAGE_ROOT" "${XG_OUTPUT_ROOT:-data/xiao_gist}/$NAME"
 python -c "import xiao_gist.run" || fail "dependências Python ausentes (pip install -r requirements.txt)"
 
 for cond in $CONDITIONS; do
