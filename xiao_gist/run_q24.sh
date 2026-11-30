@@ -62,16 +62,16 @@ for arg in "$@"; do
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
-case "$PROFILE" in xiao) SUF="" ;; padrao) SUF="def" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
+case "$PROFILE" in xiao) SUF="" ; ROOT="data/xiao_gist" ;; padrao) SUF="def" ; ROOT="results" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
 [[ -z "$NAME" ]] && NAME="q24${SUF}_${DATASET}_s${SEED}"
-[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="data/xiao_gist/w24${SUF}_${DATASET}_s${SEED}"
+[[ -z "$WEAVIATE_RUN" ]] && WEAVIATE_RUN="$ROOT/w24${SUF}_${DATASET}_s${SEED}"
 cd "$(dirname "$0")/.."
-export XG_PROFILE="$PROFILE"
+export XG_PROFILE="$PROFILE" XG_OUTPUT_ROOT="$ROOT"
 export XG_SEED="$SEED"
 # mesma forma de medir do run_weaviate.py
 export XG_SEQUENTIAL_QUERIES=1   # recall, tempo e latências das mesmas 60 consultas, uma a uma
 export XG_SELF_FULL_EVERY=0      # o Weaviate não faz a autoverificação completa periódica
-OUT="data/xiao_gist/$NAME"
+OUT="$ROOT/$NAME"
 mkdir -p "$OUT"
 LOG="$OUT/run_q24.log"
 HTTP_PORT="${QDRANT_PORT:-6333}"

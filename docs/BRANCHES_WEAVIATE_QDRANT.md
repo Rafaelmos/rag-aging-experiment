@@ -379,26 +379,36 @@ muda é a variável `XG_PROFILE` (ver `xiao_gist/config.py`).
 | ef de busca | 800 | não enviado: Weaviate dinâmico, Qdrant = ef de construção, hnswlib 10 |
 | Distância | L2 (Qdrant: Euclid) | cosseno (padrão do Weaviate; Qdrant e hnswlib não têm padrão) |
 | `full_scan_threshold` do Qdrant | 10 KB | não enviado (10.000 KB) |
-| Limiar de indexação do Qdrant | 1 KB | não enviado (10.000 KB): **sem grafo HNSW neste corpus** |
+| Limiar de indexação do Qdrant | 1 KB | não enviado (10.000 KB, decidido): **sem grafo HNSW neste corpus** |
 
 - Medição igual nas duas: carga do protocolo do Xiao (5 % por iteração),
   verdade exata em L2 (com vetores normalizados, ordena igual ao cosseno),
   escada de ef e busca exaustiva de alcançabilidade com ef explícito.
-- Qualquer parâmetro pode ser fixado à parte: por exemplo
-  `XG_INDEXING_THRESHOLD_KB=1` com `PROFILE=padrao` dá o Qdrant de fábrica
-  exceto o limiar (a decisão sobre o limiar é do orientador).
-- Nomes de rodada com sufixo `def` (`w24def_…`, `q24def_…`, `h24def_…`),
-  escolhidos pelos scripts quando `PROFILE=padrao`. Rodar um perfil numa
+- **Decisão (29/11/2026): o Qdrant fica no limiar padrão (10.000 KB).** Neste
+  corpus (~10,5 MB em vários segmentos) nenhum segmento chega ao limiar, então
+  o Qdrant da campanha 2 faz **busca exata, sem grafo HNSW** (já visto no
+  `q_default_thr10k` da campanha 1: 0 segmentos indexados em 120.775
+  iterações). Os resultados dele medem o Qdrant como vem, não envelhecimento
+  de HNSW. Para conferir na rodada: colunas `seg_indexed` e
+  `coll_indexed_vectors` em 0.
+- Qualquer parâmetro ainda pode ser fixado à parte pela própria variável
+  (por exemplo `XG_INDEXING_THRESHOLD_KB=1`), mas isso deixa de ser
+  "100 % padrão" e precisa ser declarado.
+- **Pastas:** a campanha 2 grava em `results/` (a campanha 1 continua em
+  `data/xiao_gist/`), com sufixo `def` no nome da rodada (`w24def_…`,
+  `q24def_…`, `h24def_…`). Os scripts escolhem raiz e nome quando
+  `PROFILE=padrao`; `XG_OUTPUT_ROOT` sobrescreve a raiz. Rodar um perfil numa
   pasta do outro é bloqueado (`config.check_profile`) antes de apagar qualquer
-  arquivo.
+  arquivo. Checkpoints, `unreachable_sets/` e pacotes `.tar.gz` em `results/`
+  ficam fora do git (`.gitignore`).
 - O perfil e os parâmetros efetivos vão para o `run_metadata.json`.
 
 Execução (uma por vez, depois que a campanha 1 terminar e for salva):
 
 ```bash
-./xiao_gist/run_24h.sh PROFILE=padrao        # Weaviate  -> data/xiao_gist/w24def_pdfs_s42
-./xiao_gist/run_q24.sh PROFILE=padrao        # Qdrant    -> data/xiao_gist/q24def_pdfs_s42
-./xiao_gist/run_h24.sh PROFILE=padrao        # hnswlib   -> data/xiao_gist/h24def_pdfs_s42
+./xiao_gist/run_24h.sh PROFILE=padrao        # Weaviate  -> results/w24def_pdfs_s42
+./xiao_gist/run_q24.sh PROFILE=padrao        # Qdrant    -> results/q24def_pdfs_s42
+./xiao_gist/run_h24.sh PROFILE=padrao        # hnswlib   -> results/h24def_pdfs_s42
 ```
 
 Faça antes um ensaio curto de cada um (`DURATION_H=0.05 NAME=<motor>def_teste`)

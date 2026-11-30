@@ -66,7 +66,7 @@ done
 cd "$(dirname "$0")/.."
 export XG_SEED="$SEED" XG_DATASET="$DATASET"
 export XG_SEQUENTIAL_QUERIES=1 XG_SELF_FULL_EVERY=0   # mesma forma de medir do Weaviate
-OUT="data/xiao_gist/$NAME"
+OUT="${XG_OUTPUT_ROOT:-data/xiao_gist}/$NAME"
 DIR="$OUT/$CONDITION"
 mkdir -p "$DIR"
 LOG="$OUT/run_rejuv.log"
@@ -138,7 +138,7 @@ done
 stop_and_wait
 
 say "gerando relatório"
-CONT="data/xiao_gist/q24_${DATASET}_s${SEED}/$CONDITION/iterations.csv"
+CONT="${XG_OUTPUT_ROOT:-data/xiao_gist}/q24_${DATASET}_s${SEED}/$CONDITION/iterations.csv"
 cont_arg=()
 [[ -f "$CONT" ]] && cont_arg=(--continuous "$CONT")
 python -m xiao_gist.rejuv_report --run-name "$NAME" --condition "$CONDITION" ${cont_arg[@]+"${cont_arg[@]}"} 2>&1 | tee -a "$LOG" || say "aviso: relatório falhou"

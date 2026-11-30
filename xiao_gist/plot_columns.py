@@ -25,6 +25,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+
+from . import config  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 SURF, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
@@ -215,7 +217,7 @@ def describe(col: str, cond: str = "") -> tuple[str, str]:
 
 
 def load(run: str, cond: str) -> pd.DataFrame:
-    d = pd.read_csv(Path("data/xiao_gist") / run / cond / "iterations.csv", low_memory=False)
+    d = pd.read_csv(Path(config.OUTPUT_ROOT) / run / cond / "iterations.csv", low_memory=False)
     d["_h"] = (d.ts_start_epoch - d.ts_start_epoch.iloc[0]) / 3600
     return d
 
@@ -315,9 +317,9 @@ def main():
     a = ap.parse_args()
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": GRID, "text.color": INK,
                          "axes.labelcolor": INK2, "xtick.color": INK2, "ytick.color": INK2})
-    base = Path("data/xiao_gist") / a.run_name / "graficos"
+    base = Path(config.OUTPUT_ROOT) / a.run_name / "graficos"
     runs = {c: load(a.run_name, c) for c in a.conditions
-            if (Path("data/xiao_gist") / a.run_name / c / "iterations.csv").exists()}
+            if (Path(config.OUTPUT_ROOT) / a.run_name / c / "iterations.csv").exists()}
     index = {}
     for cond, d in runs.items():
         cols = [c for c in d.columns if c not in SKIP and not c.startswith("_")

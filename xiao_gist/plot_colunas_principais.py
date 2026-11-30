@@ -19,11 +19,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+
+from . import config  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 from .plot_columns import GRID, INK, INK2, MEAN, RAW, SURF, style  # noqa: E402
 
-ROOT = Path("data/xiao_gist")
+ROOT = Path(config.OUTPUT_ROOT)
 
 QUALIDADE = "Qualidade de busca"
 LATENCIA = "Latência e ritmo"

@@ -149,7 +149,9 @@ QUERY_BATCH = _env("XG_QUERY_BATCH", 100, int)
 SAVE_UNREACHABLE_EVERY = _env("XG_SAVE_UNREACHABLE_EVERY", 50, int)
 
 # --- Saída -----------------------------------------------------------------
-OUTPUT_ROOT = _env("XG_OUTPUT_ROOT", "./data/xiao_gist")
+# Raiz dos resultados: a 1ª campanha (xiao) fica em data/xiao_gist; a 2ª
+# (padrao) em results/. XG_OUTPUT_ROOT sobrescreve.
+OUTPUT_ROOT = _env("XG_OUTPUT_ROOT", "./data/xiao_gist" if _XIAO else "./results")
 
 
 def check_profile(out_dir: str) -> None:

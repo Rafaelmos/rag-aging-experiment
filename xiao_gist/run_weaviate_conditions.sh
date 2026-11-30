@@ -111,7 +111,7 @@ start_weaviate() {
   fail "Weaviate não ficou pronto em 120 s"
 }
 
-mkdir -p "$STORAGE_ROOT" "data/xiao_gist/$NAME"
+mkdir -p "$STORAGE_ROOT" "${XG_OUTPUT_ROOT:-data/xiao_gist}/$NAME"
 python -c "import xiao_gist.run_weaviate" || fail "dependências ausentes (pip install -r requirements.txt)"
 
 for cond in $CONDITIONS; do
