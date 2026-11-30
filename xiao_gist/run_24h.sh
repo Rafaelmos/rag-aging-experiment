@@ -17,7 +17,7 @@
 #      ./xiao_gist/run_24h.sh SCENARIOS="w_control" NAME=w24_s42    # só um cenário
 #
 #  OPÇÕES
-#      SCENARIOS="w_default w_control"   DURATION_H=24   SEED=42
+#      SCENARIOS="w_default w_control"   DURATION_H=24   SEED=42   PROFILE=xiao|padrao (XG_PROFILE)
 #      NAME=w24_pdfs_s<SEED>             DATASET=pdfs
 #      WEAVIATE_BIN=$HOME/servicos/weaviate-bin/weaviate
 #      MAX_RETRIES=5
@@ -29,6 +29,7 @@ SCENARIOS="w_default w_control"
 DURATION_H=24
 SEED=42
 NAME=""
+PROFILE="${XG_PROFILE:-xiao}"   # xiao = 1ª campanha; padrao = parâmetros de fábrica
 DATASET=pdfs
 WEAVIATE_BIN="$HOME/servicos/weaviate-bin/weaviate"
 MAX_RETRIES=5
@@ -38,6 +39,7 @@ for arg in "$@"; do
     DURATION_H=*) DURATION_H="${arg#*=}" ;;
     SEED=*) SEED="${arg#*=}" ;;
     NAME=*) NAME="${arg#*=}" ;;
+    PROFILE=*) PROFILE="${arg#*=}" ;;
     DATASET=*) DATASET="${arg#*=}" ;;
     WEAVIATE_BIN=*) WEAVIATE_BIN="${arg#*=}" ;;
     MAX_RETRIES=*) MAX_RETRIES="${arg#*=}" ;;
@@ -45,8 +47,10 @@ for arg in "$@"; do
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
-[[ -z "$NAME" ]] && NAME="w24_${DATASET}_s${SEED}"
+case "$PROFILE" in xiao) SUF="" ;; padrao) SUF="def" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
+[[ -z "$NAME" ]] && NAME="w24${SUF}_${DATASET}_s${SEED}"
 cd "$(dirname "$0")/.."
+export XG_PROFILE="$PROFILE"
 export XG_SEED="$SEED"
 OUT="data/xiao_gist/$NAME"
 mkdir -p "$OUT"
@@ -63,7 +67,7 @@ if curl -sf "http://127.0.0.1:8080/v1/.well-known/ready" >/dev/null; then
   say "ERRO: já há um Weaviate na porta 8080; pare-o (pkill -x weaviate) antes"; exit 1
 fi
 FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
-say "início: cenários=[$SCENARIOS] duração=${DURATION_H}h cada, semente=$SEED, dataset=$DATASET, disco livre=${FREE_GB}GB"
+say "início: perfil=$PROFILE, cenários=[$SCENARIOS] duração=${DURATION_H}h cada, semente=$SEED, dataset=$DATASET, disco livre=${FREE_GB}GB"
 
 for sc in $SCENARIOS; do
   dir="$OUT/$sc"

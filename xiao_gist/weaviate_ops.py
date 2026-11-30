@@ -32,18 +32,36 @@ def client():
     )
 
 
-def create_collection(c, condition: str, distance: str = "l2") -> dict:
+def create_collection(c, condition: str, distance: str | None = None) -> dict:
+    """Parâmetros None (perfil padrao) não são enviados: vale o padrão do
+    Weaviate (ef_construction 128, maxConnections 32, ef dinâmico)."""
     cond = config.WEAVIATE_CONDITIONS[condition]
     name = config.WEAVIATE_COLLECTION
     if c.collections.exists(name):
         c.collections.delete(name)
+    distance = distance or config.DISTANCE_METRIC
     metric = VectorDistances.L2_SQUARED if distance == "l2" else VectorDistances.COSINE
     hnsw = dict(distance_metric=metric, ef_construction=config.HNSW_EF_CONSTRUCT,
                 max_connections=config.HNSW_M, ef=config.SEARCH_EF,
                 cleanup_interval_seconds=cond["cleanup_interval_seconds"])
+    hnsw = {k: v for k, v in hnsw.items() if v is not None}
     c.collections.create(name, vector_config=Configure.Vectors.self_provided(
         vector_index_config=Configure.VectorIndex.hnsw(**hnsw)))
-    return {"hnsw": {k: (v.value if hasattr(v, "value") else v) for k, v in hnsw.items()}, "condition": cond}
+    out = {"profile": config.PROFILE, "hnsw": {k: (v.value if hasattr(v, "value") else v) for k, v in hnsw.items()},
+           "condition": cond}
+    try:  # configuração efetiva, com os padrões que o servidor preencheu
+        out["effective"] = str(c.collections.get(name).config.get().vector_config)
+    except Exception as exc:  # a medição não depende disto
+        out["effective"] = {"error": str(exc)[:200]}
+    return out
+
+
+def is_self_match(dist: float) -> bool:
+    """O resultado é o próprio vetor? l2-squared dá exatamente 0; em cosseno
+    o float32 deixa um resíduo (~1e-7)."""
+    if config.DISTANCE_METRIC == "l2":
+        return dist == 0  # como sempre foi medido na campanha xiao
+    return abs(dist) <= 1e-6
 
 
 def col(c):
@@ -82,10 +100,11 @@ def search(c, vector, k: int):
     return ids, dist
 
 
-def set_ef(c, ef: int) -> None:
+def set_ef(c, ef: int | None) -> None:
+    """ef None volta ao ef dinâmico do Weaviate (ef = -1, o padrão)."""
     from weaviate.classes.config import Reconfigure
     col(c).config.update(vector_config=Reconfigure.Vectors.update(
-        vector_index_config=Reconfigure.VectorIndex.hnsw(ef=ef)))
+        vector_index_config=Reconfigure.VectorIndex.hnsw(ef=-1 if ef is None else ef)))
 
 
 # --- métricas Prometheus ----------------------------------------------------

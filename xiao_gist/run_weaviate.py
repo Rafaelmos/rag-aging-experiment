@@ -119,7 +119,7 @@ def measure(c, ds, it, cur_id, prev_unreach, ever_unreach, out_dir, ef_log, rng_
             r, dist = W.search(c, ds.base[j], 10)
             if len(r) and r[0] == cur_id[j]:
                 continue
-            if len(r) and dist[0] == 0:
+            if len(r) and W.is_self_match(dist[0]):
                 dup += 1
                 continue
             miss1 += 1
@@ -186,6 +186,7 @@ def main():
     cond = config.WEAVIATE_CONDITIONS[args.condition]
 
     out_dir = os.path.join(config.OUTPUT_ROOT, args.run_name, args.condition)
+    config.check_profile(out_dir)  # antes de apagar ou sobrescrever qualquer coisa
     os.makedirs(out_dir, exist_ok=True)
     ckpt = os.path.join(out_dir, "checkpoint.npz")
     if not args.resume and os.path.exists(ckpt):
@@ -216,7 +217,7 @@ def main():
                             rng_measure_state=json.dumps(rng_measure.bit_generator.state))
         os.replace(ckpt + ".tmp.npz", ckpt)
 
-    meta = {"engine": "weaviate", "condition": args.condition, "condition_spec": cond, "dataset": ds.source,
+    meta = {"engine": "weaviate", "profile": config.PROFILE, "condition": args.condition, "condition_spec": cond, "dataset": ds.source,
             "server": None, "host": {"platform": platform.platform(), "cpu_logical": psutil.cpu_count(),
                                      "ram_gb": round(psutil.virtual_memory().total / 1e9, 2)},
             "params": {k: getattr(config, k) for k in dir(config)
