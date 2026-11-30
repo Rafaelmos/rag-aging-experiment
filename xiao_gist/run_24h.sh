@@ -47,12 +47,12 @@ for arg in "$@"; do
     *) echo "argumento desconhecido: $arg"; exit 1 ;;
   esac
 done
-case "$PROFILE" in xiao) SUF="" ;; padrao) SUF="def" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
+case "$PROFILE" in xiao) SUF="" ; ROOT="data/xiao_gist" ;; padrao) SUF="def" ; ROOT="results" ;; *) echo "PROFILE inválido: $PROFILE (use xiao ou padrao)"; exit 1 ;; esac
 [[ -z "$NAME" ]] && NAME="w24${SUF}_${DATASET}_s${SEED}"
 cd "$(dirname "$0")/.."
-export XG_PROFILE="$PROFILE"
+export XG_PROFILE="$PROFILE" XG_OUTPUT_ROOT="$ROOT"
 export XG_SEED="$SEED"
-OUT="data/xiao_gist/$NAME"
+OUT="$ROOT/$NAME"
 mkdir -p "$OUT"
 LOG="$OUT/run_24h.log"
 

@@ -47,3 +47,11 @@ coverage.*
 data/datasets/
 data/xiao_gist/**/checkpoint.npz
 data/xiao_gist/**/checkpoint.npz.tmp.npz
+# campanha 2 (XG_PROFILE=padrao): resultados em results/; checkpoints e
+# arquivos grandes ficam só na máquina de execução, como em data/xiao_gist
+results/**/checkpoint.npz
+results/**/checkpoint.npz.tmp.npz
+results/**/checkpoint_index.bin*
+results/**/struct_tmp_index.bin
+results/**/unreachable_sets/
+results/*.tar.gz
